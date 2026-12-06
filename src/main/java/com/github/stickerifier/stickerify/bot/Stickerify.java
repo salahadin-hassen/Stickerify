@@ -12,6 +12,7 @@ import static com.github.stickerifier.stickerify.telegram.Answer.FREE_FOOTER;
 import static com.github.stickerifier.stickerify.telegram.Answer.LIMIT_REACHED;
 import static com.github.stickerifier.stickerify.telegram.Answer.PAY_SUPPORT;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_ACTIVATED;
+import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_LIFETIME;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_REFUNDED;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_STATUS;
 import static com.github.stickerifier.stickerify.telegram.Answer.SPONSORED;
@@ -201,6 +202,11 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 
 	private void answerPremium(TelegramRequest request) {
 		var userId = request.message().from().id();
+		if (monetization.hasLifetimePremium(userId)) {
+			answerText(PREMIUM_LIFETIME, request);
+			return;
+		}
+
 		var expiration = monetization.premiumExpiration(userId);
 		if (expiration != null) {
 			answerText(PREMIUM_STATUS.getText().formatted(DATE_FORMATTER.format(expiration)), request);
@@ -263,6 +269,10 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 
 		var message = request.message();
 		var file = request.getFile();
+
+		if (message.from() != null) {
+			monetization.identify(message.from().id(), message.from().username());
+		}
 
 		if (message.successfulPayment() != null) {
 			answerPayment(request, message.successfulPayment());

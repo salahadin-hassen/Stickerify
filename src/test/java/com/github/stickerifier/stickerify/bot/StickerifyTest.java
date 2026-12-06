@@ -565,6 +565,20 @@ class StickerifyTest {
 	}
 
 	@Test
+	void lifetimeUserGetsNoInvoice() throws Exception {
+		server.enqueue(MockResponses.PREMIUM_MESSAGE);
+		var config = new Monetization.Config(5, 100, 30, null, "@support", Monetization.Config.parseUsers("123456"));
+
+		try (var _ = runBot(new Monetization(config))) {
+			server.takeRequest();
+
+			var sendRichMessage = server.takeRequest();
+			assertEquals("/api/token/sendRichMessage", sendRichMessage.getTarget());
+			assertResponseContainsMarkdownMessage(sendRichMessage, Answer.PREMIUM_LIFETIME);
+		}
+	}
+
+	@Test
 	void validPreCheckoutIsAccepted() throws Exception {
 		server.enqueue(MockResponses.preCheckoutQuery(100));
 

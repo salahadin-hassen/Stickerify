@@ -37,6 +37,9 @@ public enum Answer {
 	PREMIUM_STATUS("""
 			You have **Premium** until **%s**. Buying again adds more days to it.
 			"""),
+	PREMIUM_LIFETIME("""
+			You have **lifetime Premium**: unlimited stickers and no ads. Enjoy!
+			"""),
 	PREMIUM_ACTIVATED("""
 			Thank you for your support! **Premium** is active until **%s**: unlimited stickers and no ads.
 			"""),

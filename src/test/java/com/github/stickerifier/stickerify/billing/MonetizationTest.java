@@ -109,6 +109,29 @@ class MonetizationTest {
 		assertFalse(monetization.isPremium(3));
 	}
 
+	@Test
+	void lifetimeUsersAreParsed() {
+		assertEquals(java.util.Set.of("sahelyon", "123", "bob"), Monetization.Config.parseUsers(" @Sahelyon, 123  bob,,"));
+		assertTrue(Monetization.Config.parseUsers(null).isEmpty());
+	}
+
+	@Test
+	void lifetimeUserMatchedByUsernameOrId() {
+		var config = new Monetization.Config(1, 100, 30, null, "@support", Monetization.Config.parseUsers("@Sahelyon, 42"));
+		var lifetime = new Monetization(config, Clock.fixed(NOW, ZoneOffset.UTC));
+
+		assertTrue(lifetime.identify(7, "SAHELYON"));
+		assertTrue(lifetime.identify(42, null));
+		assertFalse(lifetime.identify(8, "someone"));
+
+		lifetime.recordConversion(7);
+		lifetime.recordConversion(7);
+		assertTrue(lifetime.isPremium(7));
+		assertTrue(lifetime.canConvert(7));
+		assertNull(lifetime.premiumExpiration(7));
+		assertFalse(lifetime.isPremium(8));
+	}
+
 	private static StarTransaction payment(String id, long userId, String payload, int date) {
 		var partner = new TransactionPartnerUser("invoice_payment", new User(userId), null, payload, null, null, null, null, null);
 		return new StarTransaction(id, 100, null, date, partner, null);

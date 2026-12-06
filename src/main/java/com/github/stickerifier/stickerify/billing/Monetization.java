@@ -9,8 +9,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -33,6 +35,7 @@ public final class Monetization {
 	private final Map<Long, Instant> premiumUntil = new ConcurrentHashMap<>();
 	private final Map<Long, DailyUsage> usage = new ConcurrentHashMap<>();
 	private final Set<String> processedCharges = ConcurrentHashMap.newKeySet();
+	private final Set<Long> lifetimeUsers = ConcurrentHashMap.newKeySet();
 
 	public Monetization(Config config) {
 		this(config, Clock.systemUTC());
@@ -47,13 +50,39 @@ public final class Monetization {
 		return config;
 	}
 
+	/**
+	 * Gives lifetime Premium to the user if their username or identifier is listed in {@link Config#lifetimeUsers()}.
+	 *
+	 * @param userId the identifier of the user
+	 * @param username the username of the user, if any
+	 * @return {@code true} if the user has lifetime Premium
+	 */
+	public boolean identify(long userId, @Nullable String username) {
+		var listed = config.lifetimeUsers();
+		if (listed.contains(Long.toString(userId))
+				|| (username != null && listed.contains(username.toLowerCase(Locale.ROOT)))) {
+			lifetimeUsers.add(userId);
+		}
+
+		return hasLifetimePremium(userId);
+	}
+
+	public boolean hasLifetimePremium(long userId) {
+		return lifetimeUsers.contains(userId);
+	}
+
 	public boolean isPremium(long userId) {
+		if (hasLifetimePremium(userId)) {
+			return true;
+		}
+
 		var until = premiumUntil.get(userId);
 		return until != null && until.isAfter(clock.instant());
 	}
 
 	public @Nullable Instant premiumExpiration(long userId) {
-		return isPremium(userId) ? premiumUntil.get(userId) : null;
+		var until = premiumUntil.get(userId);
+		return until != null && until.isAfter(clock.instant()) ? until : null;
 	}
 
 	public boolean hasDailyLimit() {
@@ -148,8 +177,13 @@ public final class Monetization {
 	 * @param premiumDays how many days of Premium a payment buys
 	 * @param adText sponsored message shown to free users, in Markdown, {@code null} to show none
 	 * @param supportContact who users should contact for payment issues
+	 * @param lifetimeUsers lowercase usernames (without @) or numeric identifiers of users with lifetime Premium
 	 */
-	public record Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact) {
+	public record Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact, Set<String> lifetimeUsers) {
+
+		public Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact) {
+			this(freeDailyLimit, premiumPriceStars, premiumDays, adText, supportContact, Set.of());
+		}
 
 		public static Config fromEnvironment() {
 			return new Config(
@@ -157,7 +191,22 @@ public final class Monetization {
 					intEnv("PREMIUM_PRICE_STARS", 100),
 					intEnv("PREMIUM_DAYS", 30),
 					textEnv("AD_TEXT"),
-					Objects.requireNonNullElse(textEnv("SUPPORT_CONTACT"), "the bot owner"));
+					Objects.requireNonNullElse(textEnv("SUPPORT_CONTACT"), "the bot owner"),
+					parseUsers(textEnv("PREMIUM_USERS")));
+		}
+
+		/**
+		 * Parses a list like {@code "@alice, bob 123456"} into lowercase usernames and identifiers.
+		 */
+		public static Set<String> parseUsers(@Nullable String value) {
+			if (value == null) {
+				return Set.of();
+			}
+
+			return Arrays.stream(value.split("[,\\s]+"))
+					.map(entry -> entry.strip().replaceFirst("^@", "").toLowerCase(Locale.ROOT))
+					.filter(entry -> !entry.isEmpty())
+					.collect(Collectors.toUnmodifiableSet());
 		}
 
 		private static int intEnv(String name, int defaultValue) {
