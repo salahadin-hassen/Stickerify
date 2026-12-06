@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.jspecify)
     implementation(libs.logback.classic)
     implementation(libs.logstash.logback.encoder)
+    implementation(libs.postgresql)
     implementation(libs.opentelemetry.instrumentation.annotations)
     implementation(libs.telegram.bot.api)
     implementation(libs.tika)

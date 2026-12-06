@@ -23,7 +23,8 @@ public final class BotProfile {
 			new BotCommand("help", "How it works"),
 			new BotCommand("terms", "Terms of service"),
 			new BotCommand("privacy", "Privacy policy"),
-			new BotCommand("paysupport", "Help with payments")
+			new BotCommand("paysupport", "Help with payments"),
+			new BotCommand("myid", "Show your Telegram ID")
 	};
 
 	/**

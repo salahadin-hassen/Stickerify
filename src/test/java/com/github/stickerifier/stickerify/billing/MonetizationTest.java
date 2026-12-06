@@ -3,8 +3,11 @@ package com.github.stickerifier.stickerify.billing;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.github.stickerifier.stickerify.billing.Monetization.Setting;
+import com.github.stickerifier.stickerify.store.MemoryStore;
 import com.pengrad.telegrambot.model.User;
 import com.pengrad.telegrambot.model.stars.StarTransaction;
 import com.pengrad.telegrambot.model.stars.partner.TransactionPartnerUser;
@@ -15,13 +18,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
 
 class MonetizationTest {
 
 	private static final Instant NOW = Instant.parse("2026-12-06T10:00:00Z");
 	private static final Monetization.Config CONFIG = new Monetization.Config(2, 100, 30, null, "@support");
 
-	private final Monetization monetization = new Monetization(CONFIG, Clock.fixed(NOW, ZoneOffset.UTC));
+	private final MemoryStore store = new MemoryStore();
+	private final Monetization monetization = new Monetization(CONFIG, store, Clock.fixed(NOW, ZoneOffset.UTC));
 
 	@Test
 	void freeUserIsLimitedPerDay() {
@@ -40,14 +45,13 @@ class MonetizationTest {
 		monetization.recordConversion(1);
 		monetization.recordConversion(1);
 
-		var tomorrow = new Monetization(CONFIG, Clock.fixed(NOW.plus(Duration.ofDays(1)), ZoneOffset.UTC));
-		tomorrow.recordConversion(1);
+		var tomorrow = new Monetization(CONFIG, store, Clock.fixed(NOW.plus(Duration.ofDays(1)), ZoneOffset.UTC));
 		assertTrue(tomorrow.canConvert(1));
 	}
 
 	@Test
 	void disabledLimitAllowsEverything() {
-		var unlimited = new Monetization(new Monetization.Config(0, 100, 30, null, "@support"), Clock.fixed(NOW, ZoneOffset.UTC));
+		var unlimited = new Monetization(new Monetization.Config(0, 100, 30, null, "@support"), store, Clock.fixed(NOW, ZoneOffset.UTC));
 		for (int i = 0; i < 50; i++) {
 			unlimited.recordConversion(1);
 		}
@@ -56,10 +60,10 @@ class MonetizationTest {
 	}
 
 	@Test
-	void premiumUserIsUnlimited() {
+	void paymentGivesPremium() {
 		monetization.recordConversion(1);
 		monetization.recordConversion(1);
-		var until = monetization.grantPremium(1, "charge", NOW);
+		var until = monetization.grantPremium(1, "charge", 100, NOW);
 
 		assertEquals(NOW.plus(Duration.ofDays(30)), until);
 		assertTrue(monetization.isPremium(1));
@@ -68,32 +72,92 @@ class MonetizationTest {
 
 	@Test
 	void paymentsStackAndAreCountedOnce() {
-		monetization.grantPremium(1, "first", NOW);
-		var until = monetization.grantPremium(1, "second", NOW);
+		monetization.grantPremium(1, "first", 100, NOW);
+		var until = monetization.grantPremium(1, "second", 100, NOW);
 		assertEquals(NOW.plus(Duration.ofDays(60)), until);
 
-		var repeated = monetization.grantPremium(1, "second", NOW);
+		var repeated = monetization.grantPremium(1, "second", 100, NOW);
 		assertEquals(until, repeated);
+		assertEquals(2, store.stats(NOW.atZone(ZoneOffset.UTC).toLocalDate(), NOW).payments());
 	}
 
 	@Test
 	void expiredPremiumIsNotActive() {
-		monetization.grantPremium(1, "old", NOW.minus(Duration.ofDays(31)));
+		monetization.grantPremium(1, "old", 100, NOW.minus(Duration.ofDays(31)));
 
 		assertFalse(monetization.isPremium(1));
 		assertNull(monetization.premiumExpiration(1));
 	}
 
 	@Test
-	void refundRemovesPremium() {
-		monetization.grantPremium(1, "charge", NOW);
-		monetization.revokePremium(1);
+	void refundRemovesThePaidDays() {
+		monetization.grantPremium(1, "charge", 100, NOW);
+		monetization.refund(1, "charge");
 
 		assertFalse(monetization.isPremium(1));
+		monetization.refund(1, "charge");
+		assertEquals(1, store.stats(NOW.atZone(ZoneOffset.UTC).toLocalDate(), NOW).refunds());
 	}
 
 	@Test
-	void restoreSkipsRefundsAndOtherPayloads() {
+	void adminGrantsDaysAndLifetime() {
+		assertEquals(NOW.plus(Duration.ofDays(7)), monetization.grantDays(1, 7));
+		assertEquals(NOW.plus(Duration.ofDays(14)), monetization.grantDays(1, 7));
+
+		monetization.grantLifetime(2);
+		assertTrue(monetization.hasLifetimePremium(2));
+		assertNull(monetization.grantDays(2, 7));
+		assertNull(monetization.grantPremium(2, "charge", 100, NOW));
+
+		monetization.revoke(1);
+		monetization.revoke(2);
+		assertFalse(monetization.isPremium(1));
+		assertFalse(monetization.isPremium(2));
+	}
+
+	@Test
+	void lifetimeIdsAreParsed() {
+		assertEquals(Set.of("123", "456"), Monetization.Config.parseIds(" 123, @Sahelyon 456,,abc"));
+		assertTrue(Monetization.Config.parseIds(null).isEmpty());
+	}
+
+	@Test
+	void lifetimeUserFromEnvironment() {
+		var config = new Monetization.Config(1, 100, 30, null, "@support", Set.of("42"));
+		var lifetime = new Monetization(config, store, Clock.fixed(NOW, ZoneOffset.UTC));
+
+		lifetime.recordConversion(42);
+		lifetime.recordConversion(42);
+		assertTrue(lifetime.isPremium(42));
+		assertTrue(lifetime.hasLifetimePremium(42));
+		assertTrue(lifetime.canConvert(42));
+		assertNull(lifetime.premiumExpiration(42));
+		assertFalse(lifetime.isPremium(8));
+	}
+
+	@Test
+	void settingsOverrideTheEnvironmentAndSurviveRestarts() {
+		monetization.updateSetting(Setting.PRICE, "150");
+		monetization.updateSetting(Setting.LIMIT, "0");
+		monetization.updateSetting(Setting.AD, "Visit @shop");
+		assertEquals(150, monetization.config().premiumPriceStars());
+		assertFalse(monetization.hasDailyLimit());
+		assertEquals("Visit @shop", monetization.config().adText());
+
+		var restarted = new Monetization(CONFIG, store, Clock.fixed(NOW, ZoneOffset.UTC));
+		assertEquals(150, restarted.config().premiumPriceStars());
+
+		restarted.updateSetting(Setting.AD, "off");
+		assertNull(restarted.config().adText());
+		restarted.updateSetting(Setting.PRICE, null);
+		assertEquals(100, restarted.config().premiumPriceStars());
+
+		assertThrows(IllegalArgumentException.class, () -> restarted.updateSetting(Setting.PRICE, "free"));
+		assertThrows(IllegalArgumentException.class, () -> restarted.updateSetting(Setting.DAYS, "0"));
+	}
+
+	@Test
+	void restoreAddsMissingPaymentsAndRefunds() {
 		var date = (int) NOW.minus(Duration.ofDays(1)).getEpochSecond();
 		var transactions = List.of(
 				payment("paid", 1, "premium", date),
@@ -101,35 +165,13 @@ class MonetizationTest {
 				refund("refunded", 2, date),
 				payment("other", 3, "something-else", date));
 
-		var premiumUsers = monetization.restore(transactions);
-
-		assertEquals(1, premiumUsers);
+		assertEquals(2, monetization.restore(transactions));
 		assertTrue(monetization.isPremium(1));
 		assertFalse(monetization.isPremium(2));
 		assertFalse(monetization.isPremium(3));
-	}
 
-	@Test
-	void lifetimeUsersAreParsed() {
-		assertEquals(java.util.Set.of("sahelyon", "123", "bob"), Monetization.Config.parseUsers(" @Sahelyon, 123  bob,,"));
-		assertTrue(Monetization.Config.parseUsers(null).isEmpty());
-	}
-
-	@Test
-	void lifetimeUserMatchedByUsernameOrId() {
-		var config = new Monetization.Config(1, 100, 30, null, "@support", Monetization.Config.parseUsers("@Sahelyon, 42"));
-		var lifetime = new Monetization(config, Clock.fixed(NOW, ZoneOffset.UTC));
-
-		assertTrue(lifetime.identify(7, "SAHELYON"));
-		assertTrue(lifetime.identify(42, null));
-		assertFalse(lifetime.identify(8, "someone"));
-
-		lifetime.recordConversion(7);
-		lifetime.recordConversion(7);
-		assertTrue(lifetime.isPremium(7));
-		assertTrue(lifetime.canConvert(7));
-		assertNull(lifetime.premiumExpiration(7));
-		assertFalse(lifetime.isPremium(8));
+		assertEquals(0, monetization.restore(transactions));
+		assertTrue(monetization.isPremium(1));
 	}
 
 	private static StarTransaction payment(String id, long userId, String payload, int date) {

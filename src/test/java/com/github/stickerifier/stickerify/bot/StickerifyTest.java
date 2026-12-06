@@ -567,7 +567,7 @@ class StickerifyTest {
 	@Test
 	void lifetimeUserGetsNoInvoice() throws Exception {
 		server.enqueue(MockResponses.PREMIUM_MESSAGE);
-		var config = new Monetization.Config(5, 100, 30, null, "@support", Monetization.Config.parseUsers("123456"));
+		var config = new Monetization.Config(5, 100, 30, null, "@support", Monetization.Config.parseIds("123456"));
 
 		try (var _ = runBot(new Monetization(config))) {
 			server.takeRequest();

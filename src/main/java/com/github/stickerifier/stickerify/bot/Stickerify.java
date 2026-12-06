@@ -10,6 +10,7 @@ import static com.github.stickerifier.stickerify.telegram.Answer.FILE_READY;
 import static com.github.stickerifier.stickerify.telegram.Answer.FILE_TOO_LARGE;
 import static com.github.stickerifier.stickerify.telegram.Answer.FREE_FOOTER;
 import static com.github.stickerifier.stickerify.telegram.Answer.LIMIT_REACHED;
+import static com.github.stickerifier.stickerify.telegram.Answer.MY_ID;
 import static com.github.stickerifier.stickerify.telegram.Answer.PAY_SUPPORT;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_ACTIVATED;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_LIFETIME;
@@ -23,6 +24,9 @@ import static java.util.HashSet.newHashSet;
 import static java.util.concurrent.Executors.newThreadPerTaskExecutor;
 
 import com.github.stickerifier.stickerify.billing.Monetization;
+import com.github.stickerifier.stickerify.store.MemoryStore;
+import com.github.stickerifier.stickerify.store.PostgresStore;
+import com.github.stickerifier.stickerify.store.Store;
 import com.github.stickerifier.stickerify.exception.FileOperationException;
 import com.github.stickerifier.stickerify.exception.MediaException;
 import com.github.stickerifier.stickerify.exception.TelegramApiException;
@@ -36,6 +40,7 @@ import com.pengrad.telegrambot.ExceptionHandler;
 import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.TelegramException;
 import com.pengrad.telegrambot.UpdatesListener;
+import com.pengrad.telegrambot.model.CallbackQuery;
 import com.pengrad.telegrambot.model.PreCheckoutQuery;
 import com.pengrad.telegrambot.model.ResponseParameters;
 import com.pengrad.telegrambot.model.SuccessfulPayment;
@@ -77,6 +82,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -100,6 +106,7 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	private static final String PREMIUM_COMMAND = "/premium";
 	private static final String PAY_SUPPORT_COMMAND = "/paysupport";
 	private static final String TERMS_COMMAND = "/terms";
+	private static final String MY_ID_COMMAND = "/myid";
 	private static final StructuredLogger LOGGER = new StructuredLogger(Stickerify.class);
 	private static final @Nullable String BOT_TOKEN = System.getenv("STICKERIFY_TOKEN");
 	private static final ThreadFactory VIRTUAL_THREAD_FACTORY = Thread.ofVirtual().name("Virtual-", 0).factory();
@@ -118,7 +125,31 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	 * @see Stickerify
 	 */
 	public Stickerify() {
-		this(new TelegramBot.Builder(BOT_TOKEN).updateListenerSleep(500).build(), newThreadPerTaskExecutor(VIRTUAL_THREAD_FACTORY));
+		this(new TelegramBot.Builder(BOT_TOKEN).updateListenerSleep(500).build(), newThreadPerTaskExecutor(VIRTUAL_THREAD_FACTORY), defaultMonetization());
+	}
+
+	/**
+	 * Builds the monetization settings from the environment, saving data in the database at {@code DATABASE_URL} if set.
+	 */
+	private static Monetization defaultMonetization() {
+		var config = Monetization.Config.fromEnvironment();
+		var databaseUrl = System.getenv("DATABASE_URL");
+		Store store;
+
+		if (databaseUrl == null || databaseUrl.isBlank()) {
+			LOGGER.at(Level.WARN).log("DATABASE_URL is not set: users, Premium and settings will be lost on restart");
+			store = new MemoryStore();
+		} else {
+			try {
+				store = PostgresStore.connect(databaseUrl);
+				LOGGER.at(Level.INFO).log("Connected to the database");
+			} catch (RuntimeException e) {
+				LOGGER.at(Level.ERROR).setCause(e).log("Unable to connect to the database: data will be lost on restart");
+				store = new MemoryStore();
+			}
+		}
+
+		return new Monetization(config, store, Clock.systemUTC());
 	}
 
 	/**
@@ -144,6 +175,8 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		updates.forEach(update -> executor.execute(() -> {
 			if (update.preCheckoutQuery() != null) {
 				answerPreCheckout(update.preCheckoutQuery());
+			} else if (update.callbackQuery() != null) {
+				answerCallback(update.callbackQuery());
 			} else if (update.message() != null) {
 				var request = new TelegramRequest(update.message());
 				ScopedValue.where(REQUEST_DETAILS_VALUE, request.toRequestDetails()).run(() -> answer(request));
@@ -172,8 +205,8 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 				}
 			}
 
-			var premiumUsers = monetization.restore(transactions);
-			LOGGER.at(Level.INFO).log("Restored {} Premium users from {} Star transactions", premiumUsers, transactions.size());
+			var added = monetization.restore(transactions);
+			LOGGER.at(Level.INFO).log("Checked {} Star transactions, {} payments were missing and have been added", transactions.size(), added);
 		} catch (Exception e) {
 			LOGGER.at(Level.ERROR).setCause(e).log("Unable to restore Premium users");
 		}
@@ -229,15 +262,28 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 
 	private void answerPayment(TelegramRequest request, SuccessfulPayment payment) {
 		var userId = request.message().from().id();
-		var until = monetization.grantPremium(userId, payment.telegramPaymentChargeId(), Instant.now());
+		var until = monetization.grantPremium(userId, payment.telegramPaymentChargeId(), payment.totalAmount(), monetization.now());
 		LOGGER.at(Level.INFO).log("Received a payment of {} Stars", payment.totalAmount());
 
-		answerText(PREMIUM_ACTIVATED.getText().formatted(DATE_FORMATTER.format(until)), request);
+		if (until == null) {
+			answerText(PREMIUM_LIFETIME, request);
+		} else {
+			answerText(PREMIUM_ACTIVATED.getText().formatted(DATE_FORMATTER.format(until)), request);
+		}
 	}
 
 	private void answerRefund(TelegramRequest request) {
-		monetization.revokePremium(request.message().from().id());
+		var refund = request.message().refundedPayment();
+		monetization.refund(request.message().from().id(), refund.telegramPaymentChargeId());
 		answerText(PREMIUM_REFUNDED.getText(), request);
+	}
+
+	private void answerCallback(CallbackQuery query) {
+		var panel = new AdminPanel(this);
+		var data = query.data();
+		if (data != null && data.startsWith(AdminPanel.CALLBACK_PREFIX) && query.from() != null && panel.isAdmin(query.from().id())) {
+			panel.onCallback(query);
+		}
 	}
 
 	private void answerPremium(TelegramRequest request) {
@@ -273,11 +319,14 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	 */
 	private void afterConversion(TelegramRequest request) {
 		var user = request.message().from();
-		if (user == null || monetization.isPremium(user.id())) {
+		if (user == null) {
 			return;
 		}
 
 		monetization.recordConversion(user.id());
+		if (monetization.isPremium(user.id())) {
+			return;
+		}
 
 		var adText = monetization.config().adText();
 		if (adText != null) {
@@ -310,17 +359,26 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		var message = request.message();
 		var file = request.getFile();
 
-		if (message.from() != null) {
-			monetization.identify(message.from().id(), message.from().username());
+		var from = message.from();
+		if (from != null) {
+			try {
+				monetization.identify(from.id(), from.username(), from.firstName());
+			} catch (RuntimeException e) {
+				LOGGER.at(Level.ERROR).setCause(e).log("Unable to save the user");
+			}
 		}
 
-		if (message.successfulPayment() != null) {
+		var panel = new AdminPanel(this);
+		if (from != null && AdminPanel.isAdminCommand(message.text()) && panel.isAdmin(from.id())) {
+			panel.onCommand(message);
+		} else if (message.successfulPayment() != null) {
 			answerPayment(request, message.successfulPayment());
 		} else if (message.refundedPayment() != null) {
 			answerRefund(request);
 		} else if (file == null) {
 			switch (message.text()) {
 				case PREMIUM_COMMAND -> answerPremium(request);
+				case MY_ID_COMMAND -> answerText(MY_ID.getText().formatted(from == null ? 0 : from.id()), request);
 				case PAY_SUPPORT_COMMAND -> answerText(PAY_SUPPORT.getText().formatted(monetization.config().supportContact()), request);
 				case TERMS_COMMAND -> answerText(TERMS, request);
 				case null, default -> answerText(request);
@@ -542,7 +600,7 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		}
 	}
 
-	private <T extends BaseRequest<T, R>, R extends BaseResponse> R execute(BaseRequest<T, R> request) throws TelegramApiException {
+	<T extends BaseRequest<T, R>, R extends BaseResponse> R execute(BaseRequest<T, R> request) throws TelegramApiException {
 		var response = bot.execute(request);
 
 		if (response.isOk()) {

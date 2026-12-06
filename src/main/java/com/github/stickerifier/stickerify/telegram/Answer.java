@@ -35,6 +35,9 @@ public enum Answer {
 	PREMIUM_STATUS("""
 			You have **Premium** until **%s**. Buying again adds more days to it.
 			"""),
+	MY_ID("""
+			Your Telegram ID is `%d`
+			"""),
 	PREMIUM_LIFETIME("""
 			You have **lifetime Premium**: unlimited stickers and no ads. Enjoy!
 			"""),

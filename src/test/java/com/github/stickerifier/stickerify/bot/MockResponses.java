@@ -484,6 +484,59 @@ public final class MockResponses {
 			}
 			""").build();
 
+	static MockResponse textMessage(long userId, String text) {
+		return new MockResponse.Builder().body("""
+				{
+					ok: true,
+					result: [
+						{
+							update_id: 1,
+							message: {
+								message_id: 1,
+								from: {
+									id: %d,
+									first_name: "Tester"
+								},
+								chat: {
+									id: %d
+								},
+								text: "%s"
+							}
+						}
+					]
+				}
+				""".formatted(userId, userId, text)).build();
+	}
+
+	static MockResponse callbackQuery(long userId, String data) {
+		return new MockResponse.Builder().body("""
+				{
+					ok: true,
+					result: [
+						{
+							update_id: 1,
+							callback_query: {
+								id: "cb",
+								from: {
+									id: %d
+								},
+								chat_instance: "x",
+								data: "%s",
+								message: {
+									message_id: 7,
+									date: 1,
+									chat: {
+										id: %d
+									},
+									text: "menu"
+								}
+							}
+						}
+					]
+				}
+				""".formatted(userId, data, userId)).build();
+	}
+
 	static MockResponse fileInfo(String fileName) {
 		return new MockResponse.Builder().body("""
 				{
