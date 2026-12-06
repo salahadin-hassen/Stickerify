@@ -64,7 +64,8 @@ class SponsorFeaturesTest {
 			assertBody(gate, "Join Channel");
 			assertBody(gate, "https://t.me/sponsor");
 			assertBody(gate, "gate:check");
-			assertBody(gate, "100 ⭐/mo · 600 ⭐/yr");
+			assertBody(gate, "Remove Ads 100 ⭐/mo - 600 ⭐/yr");
+			assertBody(gate, "almost ready");
 		}
 	}
 

@@ -119,12 +119,6 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	private static final String TERMS_COMMAND = "/terms";
 	private static final String MY_ID_COMMAND = "/myid";
 	private static final String BUY_PREFIX = "buy:";
-	private static final String GATE_TEXT = """
-			📢 <b>One quick step</b>
-
-			Join our sponsor channels below to get your sticker for free, then tap ✅ <b>Check &amp; Continue</b> to get your converted file.
-
-			💎 Premium users skip this step.""";
 	private static final StructuredLogger LOGGER = new StructuredLogger(Stickerify.class);
 	private static final @Nullable String BOT_TOKEN = System.getenv("STICKERIFY_TOKEN");
 	private static final ThreadFactory VIRTUAL_THREAD_FACTORY = Thread.ofVirtual().name("Virtual-", 0).factory();
@@ -374,7 +368,7 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		LOGGER.at(Level.INFO).log("Asking the user to join the sponsor channels");
 		gate.hold(user.id(), request.message());
 
-		var message = new SendMessage(request.getChatId(), GATE_TEXT)
+		var message = new SendMessage(request.getChatId(), gateText(missing.size()))
 				.parseMode(ParseMode.HTML)
 				.linkPreviewOptions(new LinkPreviewOptions().isDisabled(true))
 				.replyParameters(new ReplyParameters(request.getMessageId()).allowSendingWithoutReply(true))
@@ -441,20 +435,28 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		};
 	}
 
+	private static String gateText(int channels) {
+		var text = new StringBuilder("🔒 <b>Your sticker is almost ready!</b>\n\n");
+		for (int i = 1; i <= channels; i++) {
+			text.append(i).append(". Tap <b>Join Channel</b>, join the channel, then return here.\n\n");
+		}
+		return text.append("After completing the tasks, tap ✅ <b>Check &amp; Continue</b> to get your sticker.").toString();
+	}
+
 	private InlineKeyboardMarkup gateKeyboard(List<Monetization.Channel> channels) {
 		var rows = new ArrayList<InlineKeyboardButton[]>();
 		for (int i = 0; i < channels.size(); i++) {
 			rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton((i + 1) + ". 📢 Join Channel").url(channels.get(i).link())});
 		}
 		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("✅ Check & Continue").callbackData(ChannelGate.CHECK)});
-		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("💎 Remove Ads · " + priceSummary()).callbackData(ChannelGate.PREMIUM)});
+		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("💎 Remove Ads " + priceSummary()).callbackData(ChannelGate.PREMIUM)});
 		return new InlineKeyboardMarkup(rows.toArray(InlineKeyboardButton[][]::new));
 	}
 
 	private String priceSummary() {
 		var config = monetization.config();
 		var month = config.premiumPriceStars() + " ⭐/" + (config.premiumDays() == 30 ? "mo" : config.premiumDays() + "d");
-		return config.yearlyPriceStars() > 0 ? month + " · " + config.yearlyPriceStars() + " ⭐/yr" : month;
+		return config.yearlyPriceStars() > 0 ? month + " - " + config.yearlyPriceStars() + " ⭐/yr" : month;
 	}
 
 	private void answerPremium(TelegramRequest request) {
