@@ -6,20 +6,18 @@ package com.github.stickerifier.stickerify.telegram;
 public enum Answer {
 
 	HELP("""
-			Send me the media you want to convert and I will take care of the rest.
+			**StickerSnap** turns your media into Telegram stickers ✨
 
-			Based on what you send, I will answer the following:
-			- the converted media, if you sent a supported file (use the **/supported** command to read the full list)
-			- no file, if you sent a media already suiting Telegram's requirements
-			- an error message, if you sent either an unsupported or a corrupted file
-			- an informative message for any message without a file
+			**How it works**
+			1. Send me a photo, video, GIF or sticker
+			2. I convert it and add it to your own sticker pack
+			3. Open the pack link and tap **Add Stickers**: new stickers show up there automatically
 
-			Every converted media is added to your own sticker pack, and I will send you the link to it.
-
-			Commands:
+			**Commands**
 			- **/premium**: unlimited stickers and no ads
 			- **/supported**: the list of supported files
 			- **/terms**: terms of service
+			- **/privacy**: privacy policy
 			- **/paysupport**: help with payments
 			"""),
 	LIMIT_REACHED("""
@@ -77,19 +75,23 @@ public enum Answer {
 			The file can't be converted because Telegram bots can't handle files larger than 20 MB at the moment: please send a smaller one.
 			"""),
 	ABOUT("""
-			This bot is open source, check it out on [GitHub](https://github.com/Stickerifier/Stickerify).
+			Send me a photo, video or GIF and I will turn it into a sticker ✨
 
-			Looking for sticker packs? Try [MeminiCustom](https://t.me/addstickers/MeminiCustom) and [VideoMemini](https://t.me/addstickers/VideoMemini)!
+			Use **/help** to see how it works.
+
+			StickerSnap is built on the open-source [Stickerify](https://github.com/Stickerifier/Stickerify) project.
 			"""),
 	ERROR("""
-			The file conversion was unsuccessful: use the **/supported** command to read the full list of supported files.
-
-			If you think it should have worked, please report the issue on [GitHub](https://github.com/Stickerifier/Stickerify/issues/new/choose).
+			Sorry, I couldn't convert that file. Use **/supported** to see which files work, or try a different one.
 			"""),
 	PRIVACY_POLICY("""
-			You can view our privacy policy by visiting [this link](https://stickerifier.github.io/Stickerify/PRIVACY_POLICY.html).
+			**Privacy policy**
 
-			If you have any questions or concerns, feel free to reach out to us at [stickerifier@gmail.com](mailto:stickerifier@gmail.com).
+			- The files you send are downloaded only to convert them, and deleted right after.
+			- Converted stickers are stored by Telegram in sticker packs owned by your account. You can delete them anytime through @Stickers.
+			- The bot keeps your Telegram user ID in memory to count your daily stickers, and technical logs with your user ID are kept by the hosting provider.
+			- Payments are handled entirely by Telegram: the bot never sees your card or bank details.
+			- Your data is never sold or shared with advertisers. Sponsored messages are the same for everyone and don't use your data.
 			"""),
 	PROCESSING("""
 			<tg-thinking>Processing file...</tg-thinking>
@@ -101,9 +103,6 @@ public enum Answer {
 			| videos   | gif, mov, avi, mp4, webm, m4v, mkv, animated webp, live photos |
 			| stickers | static, video, animated                                        |
 
-			---
-
-			If you want to see a format added, please let us know by creating an issue on [GitHub](https://github.com/Stickerifier/Stickerify/issues/new).
 			""");
 
 	private final String text;

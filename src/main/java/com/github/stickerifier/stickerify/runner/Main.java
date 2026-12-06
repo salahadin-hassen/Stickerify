@@ -7,6 +7,7 @@ public class Main {
 
 	static void main() {
 		try (var bot = new Stickerify()) {
+			bot.applyProfile();
 			bot.restorePremiumUsers();
 
 			Runtime.getRuntime().addShutdownHook(new Thread(() -> {

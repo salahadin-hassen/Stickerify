@@ -29,6 +29,7 @@ import com.github.stickerifier.stickerify.exception.TelegramApiException;
 import com.github.stickerifier.stickerify.logger.StructuredLogger;
 import com.github.stickerifier.stickerify.media.MediaHelper;
 import com.github.stickerifier.stickerify.telegram.Answer;
+import com.github.stickerifier.stickerify.telegram.BotProfile;
 import com.github.stickerifier.stickerify.telegram.model.TelegramFile;
 import com.github.stickerifier.stickerify.telegram.model.TelegramRequest;
 import com.pengrad.telegrambot.ExceptionHandler;
@@ -51,12 +52,19 @@ import com.pengrad.telegrambot.request.BaseRequest;
 import com.pengrad.telegrambot.request.CreateNewStickerSet;
 import com.pengrad.telegrambot.request.GetFile;
 import com.pengrad.telegrambot.request.GetMe;
+import com.pengrad.telegrambot.request.GetMyDescription;
+import com.pengrad.telegrambot.request.GetMyName;
+import com.pengrad.telegrambot.request.GetMyShortDescription;
 import com.pengrad.telegrambot.request.GetStarTransactions;
 import com.pengrad.telegrambot.request.GetStickerSet;
 import com.pengrad.telegrambot.request.GetUpdates;
 import com.pengrad.telegrambot.request.SendDocument;
 import com.pengrad.telegrambot.request.SendInvoice;
 import com.pengrad.telegrambot.request.SendSticker;
+import com.pengrad.telegrambot.request.SetMyCommands;
+import com.pengrad.telegrambot.request.SetMyDescription;
+import com.pengrad.telegrambot.request.SetMyName;
+import com.pengrad.telegrambot.request.SetMyShortDescription;
 import com.pengrad.telegrambot.request.richmessages.SendRichMessage;
 import com.pengrad.telegrambot.request.richmessages.SendRichMessageDraft;
 import com.pengrad.telegrambot.response.BaseResponse;
@@ -76,6 +84,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -167,6 +176,37 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 			LOGGER.at(Level.INFO).log("Restored {} Premium users from {} Star transactions", premiumUsers, transactions.size());
 		} catch (Exception e) {
 			LOGGER.at(Level.ERROR).setCause(e).log("Unable to restore Premium users");
+		}
+	}
+
+	/**
+	 * Applies the public profile of the bot (name, bio, description and command menu).
+	 * Each part is only updated when it differs, since Telegram rate-limits these changes.
+	 */
+	public void applyProfile() {
+		var name = Objects.requireNonNullElse(System.getenv("BOT_NAME"), BotProfile.DEFAULT_NAME).strip();
+		var description = BotProfile.description(monetization.config());
+
+		try {
+			var currentName = execute(new GetMyName()).botName();
+			if (currentName == null || !name.equals(currentName.name())) {
+				execute(new SetMyName().name(name));
+			}
+
+			var currentShort = execute(new GetMyShortDescription()).botShortDescription();
+			if (currentShort == null || !BotProfile.SHORT_DESCRIPTION.equals(currentShort.shortDescription())) {
+				execute(new SetMyShortDescription().description(BotProfile.SHORT_DESCRIPTION));
+			}
+
+			var currentDescription = execute(new GetMyDescription()).botDescription();
+			if (currentDescription == null || !description.equals(currentDescription.description())) {
+				execute(new SetMyDescription().description(description));
+			}
+
+			execute(new SetMyCommands(BotProfile.COMMANDS));
+			LOGGER.at(Level.INFO).log("Bot profile applied");
+		} catch (Exception e) {
+			LOGGER.at(Level.WARN).setCause(e).log("Unable to apply the bot profile");
 		}
 	}
 
