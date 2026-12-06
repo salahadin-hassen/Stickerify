@@ -14,12 +14,57 @@ public enum Answer {
 			- an error message, if you sent either an unsupported or a corrupted file
 			- an informative message for any message without a file
 
-			Once the file is ready, head to [Stickers bot](https://t.me/Stickers) to create a new sticker.
+			Every converted media is added to your own sticker pack, and I will send you the link to it.
+
+			Commands:
+			- **/premium**: unlimited stickers and no ads
+			- **/supported**: the list of supported files
+			- **/terms**: terms of service
+			- **/paysupport**: help with payments
+			"""),
+	LIMIT_REACHED("""
+			You have used all your **%d free stickers** for today. Come back tomorrow, or get **Premium** for unlimited stickers with no ads.
+			"""),
+	FREE_FOOTER("""
+			Free stickers left today: **%d**. Get unlimited stickers and no ads with /premium
+			"""),
+	SPONSORED("""
+			**Sponsored**
+			%s
+
+			Remove ads with /premium
+			"""),
+	PREMIUM_STATUS("""
+			You have **Premium** until **%s**. Buying again adds more days to it.
+			"""),
+	PREMIUM_ACTIVATED("""
+			Thank you for your support! **Premium** is active until **%s**: unlimited stickers and no ads.
+			"""),
+	PREMIUM_REFUNDED("""
+			Your payment was refunded and the Premium days it bought were removed.
+			"""),
+	PAY_SUPPORT("""
+			For problems with a payment or to ask for a refund, contact %s and include the date of the payment.
+
+			Refunds are issued in Telegram Stars to the account that paid.
+			"""),
+	TERMS("""
+			**Terms of service**
+
+			- Premium is a one-time payment in Telegram Stars that unlocks unlimited stickers and removes ads for the period shown at purchase. It does not renew automatically.
+			- Free users can create a limited number of stickers each day.
+			- Only send media you have the right to use. Stickers are added to packs owned by your Telegram account.
+			- The service is provided as is and may change or stop at any time. For payment issues use /paysupport.
 			"""),
 	FILE_READY("""
 			Your sticker file is ready!
 
 			Head to [Stickers bot](https://t.me/Stickers) to create a new sticker.
+			"""),
+	STICKER_ADDED("""
+			Done! Your sticker was added to [your sticker pack](%s).
+
+			Open the link and tap **Add Stickers** to use it. New stickers can take a few minutes to show up in apps where the pack is already added.
 			"""),
 	FILE_ALREADY_VALID("""
 			The media you sent was already suitable to be a Telegram sticker.

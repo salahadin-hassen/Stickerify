@@ -363,6 +363,127 @@ public final class MockResponses {
 			}
 			""").build();
 
+	static final MockResponse BOT_INFO = new MockResponse.Builder().body("""
+			{
+				ok: true,
+				result: {
+					id: 42,
+					is_bot: true,
+					first_name: "Stickerify",
+					username: "test_bot"
+				}
+			}
+			""").build();
+
+	static final MockResponse STICKER_SET_NOT_FOUND = new MockResponse.Builder().body("""
+			{
+				ok: false,
+				error_code: 400,
+				description: "Bad Request: STICKERSET_INVALID"
+			}
+			""").build();
+
+	static final MockResponse STICKER_SET_FULL = new MockResponse.Builder().body("""
+			{
+				ok: false,
+				error_code: 400,
+				description: "Bad Request: STICKERS_TOO_MUCH"
+			}
+			""").build();
+
+	static MockResponse stickerSet(String name) {
+		return new MockResponse.Builder().body("""
+				{
+					ok: true,
+					result: {
+						name: "%s",
+						title: "My stickers",
+						sticker_type: "regular",
+						stickers: [
+							{
+								file_id: "old_sticker",
+								file_unique_id: "old"
+							},
+							{
+								file_id: "new_sticker",
+								file_unique_id: "new"
+							}
+						]
+					}
+				}
+				""".formatted(name)).build();
+	}
+
+	static final MockResponse PREMIUM_MESSAGE = new MockResponse.Builder().body("""
+			{
+				ok: true,
+				result: [
+					{
+						update_id: 1,
+						message: {
+							message_id: 1,
+							from: {
+								id: 123456
+							},
+							chat: {
+								id: 1
+							},
+							text: "/premium"
+						}
+					}
+				]
+			}
+			""").build();
+
+	static MockResponse preCheckoutQuery(int amount) {
+		return new MockResponse.Builder().body("""
+				{
+					ok: true,
+					result: [
+						{
+							update_id: 1,
+							pre_checkout_query: {
+								id: "query-1",
+								from: {
+									id: 123456
+								},
+								currency: "XTR",
+								total_amount: %d,
+								invoice_payload: "premium"
+							}
+						}
+					]
+				}
+				""".formatted(amount)).build();
+	}
+
+	static final MockResponse SUCCESSFUL_PAYMENT = new MockResponse.Builder().body("""
+			{
+				ok: true,
+				result: [
+					{
+						update_id: 1,
+						message: {
+							message_id: 1,
+							from: {
+								id: 123456
+							},
+							chat: {
+								id: 1
+							},
+							successful_payment: {
+								currency: "XTR",
+								total_amount: 100,
+								invoice_payload: "premium",
+								telegram_payment_charge_id: "charge-1",
+								provider_payment_charge_id: ""
+							}
+						}
+					}
+				]
+			}
+			""").build();
+
 	static MockResponse fileInfo(String fileName) {
 		return new MockResponse.Builder().body("""
 				{

@@ -25,6 +25,7 @@ import com.github.stickerifier.stickerify.process.ProcessHelper;
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.annotations.SerializedName;
+import com.pengrad.telegrambot.model.Sticker;
 import io.opentelemetry.instrumentation.annotations.SpanAttribute;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import org.apache.tika.Tika;
@@ -58,6 +59,22 @@ public final class MediaHelper {
 	private static final int WEBP_HEADER_SIZE = 21;
 	private static final int WEBP_ANIMATION_BIT_MASK = 0x02;
 	private static final String WEBP_EXTENDED_FILE_FORMAT = "VP8X";
+
+	/**
+	 * Detects which Telegram sticker format the passed-in file has.
+	 * It is meant to be called on files that are already suitable to be stickers.
+	 *
+	 * @param file a file in sticker format
+	 * @return video for WebM files, animated for TGS files, static otherwise
+	 * @throws MediaException if the MIME type of the file could not be detected
+	 */
+	public static Sticker.Format detectStickerFormat(File file) throws MediaException {
+		return switch (detectMimeType(file)) {
+			case "video/webm" -> Sticker.Format.video;
+			case "application/gzip" -> Sticker.Format.animated;
+			default -> Sticker.Format.Static;
+		};
+	}
 
 	/**
 	 * Based on the type of passed-in file, it converts it into the proper media.

@@ -6,7 +6,9 @@ public class Main {
 	static final Object LOCK = new Object();
 
 	static void main() {
-		try (var _ = new Stickerify()) {
+		try (var bot = new Stickerify()) {
+			bot.restorePremiumUsers();
+
 			Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 				synchronized (LOCK) {
 					LOCK.notifyAll();
