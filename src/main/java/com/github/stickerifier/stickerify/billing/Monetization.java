@@ -39,6 +39,10 @@ public final class Monetization {
 	private final Store store;
 	private final Clock clock;
 	private volatile Config config;
+	private volatile Instant loadedAt;
+
+	/** How often settings are read again, so changes made directly in the database apply without a restart. */
+	private static final Duration RELOAD_EVERY = Duration.ofSeconds(30);
 
 	public Monetization(Config config) {
 		this(config, new MemoryStore(), Clock.systemUTC());
@@ -53,9 +57,19 @@ public final class Monetization {
 		this.store = store;
 		this.clock = clock;
 		this.config = Setting.apply(config, store.settings());
+		this.loadedAt = clock.instant();
 	}
 
 	public Config config() {
+		var now = clock.instant();
+		if (now.isAfter(loadedAt.plus(RELOAD_EVERY))) {
+			loadedAt = now;
+			try {
+				config = Setting.apply(baseConfig, store.settings());
+			} catch (RuntimeException _) {
+				// keep the last settings if the database can't be reached or holds a bad value
+			}
+		}
 		return config;
 	}
 
@@ -79,6 +93,7 @@ public final class Monetization {
 		var normalized = value == null ? null : setting.validate(value);
 		store.saveSetting(setting.key(), normalized);
 		config = Setting.apply(baseConfig, store.settings());
+		loadedAt = clock.instant();
 		return config;
 	}
 
@@ -90,12 +105,12 @@ public final class Monetization {
 	}
 
 	public boolean hasLifetimePremium(long userId) {
-		return config.lifetimeUsers().contains(Long.toString(userId))
+		return config().lifetimeUsers().contains(Long.toString(userId))
 				|| store.premium(userId).map(Grant::isLifetime).orElse(false);
 	}
 
 	public boolean isPremium(long userId) {
-		return config.lifetimeUsers().contains(Long.toString(userId))
+		return config().lifetimeUsers().contains(Long.toString(userId))
 				|| store.premium(userId).map(grant -> grant.isActive(now())).orElse(false);
 	}
 
@@ -110,11 +125,11 @@ public final class Monetization {
 	}
 
 	public boolean hasDailyLimit() {
-		return config.freeDailyLimit() > 0;
+		return config().freeDailyLimit() > 0;
 	}
 
 	public boolean canConvert(long userId) {
-		return !hasDailyLimit() || isPremium(userId) || store.usage(userId, today()) < config.freeDailyLimit();
+		return !hasDailyLimit() || isPremium(userId) || store.usage(userId, today()) < config().freeDailyLimit();
 	}
 
 	public void recordConversion(long userId) {
@@ -122,7 +137,7 @@ public final class Monetization {
 	}
 
 	public int remainingToday(long userId) {
-		return Math.max(0, config.freeDailyLimit() - store.usage(userId, today()));
+		return Math.max(0, config().freeDailyLimit() - store.usage(userId, today()));
 	}
 
 	/**
@@ -148,14 +163,14 @@ public final class Monetization {
 	 * @return the plans users can buy right now: the monthly one, plus the yearly one if it has a price
 	 */
 	public List<Plan> plans() {
-		return config.yearlyPriceStars() > 0 ? List.of(Plan.MONTH, Plan.YEAR) : List.of(Plan.MONTH);
+		return config().yearlyPriceStars() > 0 ? List.of(Plan.MONTH, Plan.YEAR) : List.of(Plan.MONTH);
 	}
 
 	/**
 	 * Whether free users must join the sponsor channels before converting a file.
 	 */
 	public boolean hasChannelGate() {
-		return !config.channels().isEmpty();
+		return !config().channels().isEmpty();
 	}
 
 	/**
