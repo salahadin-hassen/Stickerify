@@ -171,7 +171,7 @@ final class AdminPanel {
 				stats.premiumActive(), stats.premiumLifetime(),
 				stats.starsTotal(), stats.starsMonth(),
 				stats.payments(), stats.refunds(),
-				monetization.hasChannelGate()
+				monetization.hasChannelGate() || bot.gate().mgram() != null
 						? bot.gate().shown() + " asked · " + bot.gate().passed() + " joined (since last restart)"
 						: "off");
 	}
@@ -237,6 +237,7 @@ final class AdminPanel {
 				Ad text: %s
 				Ad picture: %s · button: %s
 				Support contact: %s
+				Ad network: %s
 
 				<code>/set price 100</code> · <code>/set days 30</code> · <code>/set yearly 600</code> (0 hides it)
 				<code>/set limit 5</code> (0 = unlimited)
@@ -253,7 +254,8 @@ final class AdminPanel {
 				config.adText() == null ? "<i>none</i>" : escape(config.adText()),
 				config.adPhoto() == null ? "<i>none</i>" : "set",
 				config.adButton() == null ? "<i>none</i>" : escape(config.adButton().toString()),
-				escape(config.supportContact()));
+				escape(config.supportContact()),
+				bot.gate().mgram() != null ? "MGRAM connected ✅" : "<i>not connected</i> (set MGRAM_API_KEY on Render)");
 	}
 
 	private static String commands() {

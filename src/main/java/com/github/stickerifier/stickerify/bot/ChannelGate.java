@@ -1,5 +1,6 @@
 package com.github.stickerifier.stickerify.bot;
 
+import com.github.stickerifier.stickerify.ads.Mgram;
 import com.pengrad.telegrambot.model.Message;
 import org.jspecify.annotations.Nullable;
 
@@ -24,10 +25,29 @@ public final class ChannelGate {
 	private static final Duration VERIFIED_FOR = Duration.ofMinutes(30);
 	private static final int MAX_PENDING = 10_000;
 
+	private final @Nullable Mgram mgram;
 	private final Map<Long, Message> pending = new ConcurrentHashMap<>();
 	private final Map<Long, Instant> verified = new ConcurrentHashMap<>();
 	private final AtomicInteger shown = new AtomicInteger();
 	private final AtomicInteger passed = new AtomicInteger();
+
+	/**
+	 * Uses the MGRAM ad network if {@code MGRAM_API_KEY} is set.
+	 */
+	public ChannelGate() {
+		this(Mgram.fromEnvironment());
+	}
+
+	public ChannelGate(@Nullable Mgram mgram) {
+		this.mgram = mgram;
+	}
+
+	/**
+	 * @return the ad network paying for sponsor channels and ads, {@code null} if not connected
+	 */
+	public @Nullable Mgram mgram() {
+		return mgram;
+	}
 
 	/**
 	 * Keeps the file the user sent, to convert it once they joined.

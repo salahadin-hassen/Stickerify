@@ -22,6 +22,7 @@ import static com.github.stickerifier.stickerify.telegram.Answer.TERMS;
 import static java.util.HashSet.newHashSet;
 import static java.util.concurrent.Executors.newThreadPerTaskExecutor;
 
+import com.github.stickerifier.stickerify.ads.Mgram;
 import com.github.stickerifier.stickerify.billing.Monetization;
 import com.github.stickerifier.stickerify.billing.Monetization.Plan;
 import com.github.stickerifier.stickerify.store.MemoryStore;
@@ -354,13 +355,15 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	 */
 	private boolean passesChannelGate(TelegramRequest request) {
 		var user = request.message().from();
-		if (user == null || !monetization.hasChannelGate() || monetization.isPremium(user.id())
+		var mgram = gate.mgram();
+		if (user == null || (!monetization.hasChannelGate() && mgram == null) || monetization.isPremium(user.id())
 				|| gate.isRecentlyVerified(user.id(), monetization.now())) {
 			return true;
 		}
 
 		var missing = missingChannels(user.id());
-		if (missing.isEmpty()) {
+		var tasks = mgram == null ? Mgram.Tasks.NONE : mgram.tasks(user);
+		if (missing.isEmpty() && tasks.skip()) {
 			gate.markVerified(user.id(), monetization.now(), false);
 			return true;
 		}
@@ -368,11 +371,19 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		LOGGER.at(Level.INFO).log("Asking the user to join the sponsor channels");
 		gate.hold(user.id(), request.message());
 
-		var message = new SendMessage(request.getChatId(), gateText(missing.size()))
+		var links = new ArrayList<GateLink>();
+		for (var channel : missing) {
+			links.add(new GateLink("📢 Join Channel", channel.link()));
+		}
+		for (var task : tasks.tasks()) {
+			links.add(new GateLink("📢 Join Channel · " + task.buttonText(), task.link()));
+		}
+
+		var message = new SendMessage(request.getChatId(), gateText(links.size()))
 				.parseMode(ParseMode.HTML)
 				.linkPreviewOptions(new LinkPreviewOptions().isDisabled(true))
 				.replyParameters(new ReplyParameters(request.getMessageId()).allowSendingWithoutReply(true))
-				.replyMarkup(gateKeyboard(missing));
+				.replyMarkup(gateKeyboard(links));
 		try {
 			execute(message);
 		} catch (TelegramApiException e) {
@@ -384,8 +395,11 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	private void checkGate(CallbackQuery query) {
 		var userId = query.from().id();
 		var missing = missingChannels(userId);
-		if (!missing.isEmpty()) {
-			acknowledge(query, "Join " + (missing.size() == 1 ? "the channel" : "all " + missing.size() + " channels") + " first, then tap Check & Continue again.");
+		var mgram = gate.mgram();
+		var tasks = mgram == null ? Mgram.Tasks.NONE : mgram.check(query.from());
+		var left = missing.size() + tasks.tasks().size();
+		if (left > 0) {
+			acknowledge(query, "Join " + (left == 1 ? "the channel" : "all " + left + " channels") + " first, then tap Check & Continue again.");
 			return;
 		}
 
@@ -443,10 +457,13 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		return text.append("After completing the tasks, tap ✅ <b>Check &amp; Continue</b> to get your sticker.").toString();
 	}
 
-	private InlineKeyboardMarkup gateKeyboard(List<Monetization.Channel> channels) {
+	private record GateLink(String text, String url) {}
+
+	private InlineKeyboardMarkup gateKeyboard(List<GateLink> links) {
 		var rows = new ArrayList<InlineKeyboardButton[]>();
-		for (int i = 0; i < channels.size(); i++) {
-			rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton((i + 1) + ". 📢 Join Channel").url(channels.get(i).link())});
+		for (int i = 0; i < links.size(); i++) {
+			var link = links.get(i);
+			rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton((i + 1) + ". " + link.text()).url(link.url())});
 		}
 		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("✅ Check & Continue").callbackData(ChannelGate.CHECK)});
 		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("💎 Remove Ads " + priceSummary()).callbackData(ChannelGate.PREMIUM)});
@@ -532,6 +549,12 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 
 		monetization.recordConversion(user.id());
 		if (monetization.isPremium(user.id())) {
+			return;
+		}
+
+		// an ad from the network earns money; the bot's own ad or the free footer is shown when it has none
+		var mgram = gate.mgram();
+		if (mgram != null && mgram.showReplyAd(user, request.getMessageId())) {
 			return;
 		}
 

@@ -185,6 +185,32 @@ class SponsorFeaturesTest {
 		}
 	}
 
+	@Test
+	void adNetworkChannelsAreAddedToTheJoinStep() throws Exception {
+		var network = new MockWebServer();
+		network.start();
+		try {
+			network.enqueue(new mockwebserver3.MockResponse.Builder().body("""
+					{"ok": true, "data": {"status": "tasks", "skip": false, "tasks": [
+						{"id": 1, "link": "https://t.me/paid_sponsor", "button_text": "Join"}]}}""").build());
+			server.enqueue(MockResponses.PNG_FILE);
+			server.enqueue(MockResponses.chatMember("member"));
+
+			var gate = new ChannelGate(new com.github.stickerifier.stickerify.ads.Mgram("key", network.url("/").toString()));
+			try (var _ = runBot(gate)) {
+				server.takeRequest();
+				server.takeRequest();
+
+				var message = takeUntil("/api/token/sendMessage");
+				assertBody(message, "1. 📢 Join Channel · Join");
+				assertBody(message, "https://t.me/paid_sponsor");
+				assertEquals("/tasks", network.takeRequest().getTarget());
+			}
+		} finally {
+			network.close();
+		}
+	}
+
 	private RecordedRequest takeUntil(String target) throws InterruptedException {
 		for (int i = 0; i < 10; i++) {
 			var request = server.takeRequest(5, TimeUnit.SECONDS);
@@ -204,12 +230,16 @@ class SponsorFeaturesTest {
 	}
 
 	private Stickerify runBot() {
+		return runBot(new ChannelGate(null));
+	}
+
+	private Stickerify runBot(ChannelGate gate) {
 		var bot = new TelegramBot.Builder("token")
 				.apiUrl(server.url("api/").toString())
 				.fileApiUrl(server.url("files/").toString())
 				.updateListenerSleep(500)
 				.build();
 
-		return new Stickerify(bot, Runnable::run, monetization);
+		return new Stickerify(bot, Runnable::run, monetization, gate);
 	}
 }

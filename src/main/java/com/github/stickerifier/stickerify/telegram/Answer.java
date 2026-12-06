@@ -89,7 +89,7 @@ public enum Answer {
 			- The bot stores your Telegram ID, username and first name, how many stickers you made and your Premium status, to apply the daily limit and Premium. Technical logs with your user ID are kept by the hosting provider.
 			- When you're asked to join sponsor channels, the bot only checks whether you are a member of them.
 			- Payments are handled entirely by Telegram: the bot never sees your card or bank details.
-			- Your data is never sold or shared with advertisers or channel sponsors. Sponsored messages are the same for everyone and don't use your data.
+			- Your data is never sold. To show free users sponsor channels and ads, your Telegram ID, first name, username and language are shared with our ad partner MGRAM (mgram.biz), which also sends some of those ads through the bot. Premium users see no ads and nothing is shared for them.
 			"""),
 	PROCESSING("""
 			<tg-thinking>Processing file...</tg-thinking>
