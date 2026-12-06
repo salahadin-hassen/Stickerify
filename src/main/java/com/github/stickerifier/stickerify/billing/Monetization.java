@@ -29,6 +29,7 @@ public final class Monetization {
 
 	public static final String PREMIUM_PAYLOAD = "premium";
 	public static final String STARS_CURRENCY = "XTR";
+	public static final String DEFAULT_SUPPORT_CONTACT = "@Sahelyon";
 
 	private final Config config;
 	private final Clock clock;
@@ -191,7 +192,7 @@ public final class Monetization {
 					intEnv("PREMIUM_PRICE_STARS", 100),
 					intEnv("PREMIUM_DAYS", 30),
 					textEnv("AD_TEXT"),
-					Objects.requireNonNullElse(textEnv("SUPPORT_CONTACT"), "the bot owner"),
+					Objects.requireNonNullElse(textEnv("SUPPORT_CONTACT"), DEFAULT_SUPPORT_CONTACT),
 					parseUsers(textEnv("PREMIUM_USERS")));
 		}
 
