@@ -14,6 +14,7 @@ import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.ParseMode;
 import com.pengrad.telegrambot.request.AnswerCallbackQuery;
 import com.pengrad.telegrambot.request.EditMessageText;
+import com.pengrad.telegrambot.request.GetChatMember;
 import com.pengrad.telegrambot.request.SendMessage;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.event.Level;
@@ -56,9 +57,35 @@ final class AdminPanel {
 
 		var command = command(text);
 		return switch (command) {
-			case "/admin", "/grant", "/revoke", "/user", "/set", "/broadcast" -> true;
+			case "/admin", "/grant", "/revoke", "/user", "/set", "/broadcast", "/ad" -> true;
 			default -> false;
 		};
+	}
+
+	static boolean isAdCaption(@Nullable String caption) {
+		return caption != null && command(caption).equals("/ad");
+	}
+
+	/**
+	 * Saves a photo sent with the caption {@code /ad Text} as the sponsored message.
+	 */
+	void onAdPhoto(Message message) {
+		var chatId = message.chat().id();
+		var photos = message.photo();
+		var text = message.caption().strip().split("\\s+", 2);
+
+		try {
+			monetization.updateSetting(Setting.AD_PHOTO, photos[photos.length - 1].fileId());
+			if (text.length > 1 && !text[1].isBlank()) {
+				monetization.updateSetting(Setting.AD, text[1]);
+			}
+		} catch (IllegalArgumentException e) {
+			send(chatId, "⚠️ " + escape(String.valueOf(e.getMessage())), null);
+			return;
+		}
+
+		send(chatId, "✅ Ad saved. This is what free users see after each sticker:", null);
+		bot.sendAd(chatId);
 	}
 
 	/**
@@ -77,6 +104,7 @@ final class AdminPanel {
 				case "/user" -> user(chatId, arguments);
 				case "/set" -> set(chatId, arguments);
 				case "/broadcast" -> broadcast(chatId, text);
+				case "/ad" -> ad(chatId, arguments);
 				default -> send(chatId, commands(), keyboard());
 			}
 		} catch (RuntimeException e) {
@@ -135,13 +163,17 @@ final class AdminPanel {
 				🖼 Stickers: %d today · %d this week · %d total
 				⭐ Premium: %d paid · %d lifetime
 				💰 Revenue: <b>%d Stars</b> total · %d in the last 30 days
-				🧾 Payments: %d · Refunds: %d""".formatted(
+				🧾 Payments: %d · Refunds: %d
+				📢 Join step: %s""".formatted(
 				stats.users(), stats.newToday(), stats.newWeek(),
 				stats.activeToday(), stats.activeWeek(),
 				stats.stickersToday(), stats.stickersWeek(), stats.stickersTotal(),
 				stats.premiumActive(), stats.premiumLifetime(),
 				stats.starsTotal(), stats.starsMonth(),
-				stats.payments(), stats.refunds());
+				stats.payments(), stats.refunds(),
+				monetization.hasChannelGate()
+						? bot.gate().shown() + " asked · " + bot.gate().passed() + " joined (since last restart)"
+						: "off");
 	}
 
 	private String users() {
@@ -184,6 +216,7 @@ final class AdminPanel {
 		for (var payment : payments) {
 			text.append(DATE_TIME.format(payment.paidAt())).append(" · ")
 					.append(payment.amount()).append(" ⭐ · ")
+					.append(payment.days() >= Monetization.YEAR_DAYS ? "1 year · " : payment.days() + " days · ")
 					.append(name(payment.userId(), payment.username()))
 					.append(payment.refunded() ? " · <i>refunded</i>" : "")
 					.append('\n');
@@ -193,19 +226,33 @@ final class AdminPanel {
 
 	private String settings() {
 		var config = monetization.config();
+		var channels = config.channels().isEmpty() ? "<i>none</i>"
+				: String.join(", ", config.channels().stream().map(channel -> escape(channel.toString())).toList());
 		return """
 				<b>⚙️ Settings</b>
 
-				Price: <b>%d Stars</b> for <b>%d days</b>
+				Premium: <b>%d Stars</b> for <b>%d days</b> · yearly: %s
 				Free limit: <b>%s</b>
-				Ad: %s
+				Channels to join: %s
+				Ad text: %s
+				Ad picture: %s · button: %s
 				Support contact: %s
 
-				Change with <code>/set price 150</code>, <code>/set days 30</code>, <code>/set limit 5</code>, <code>/set ad Your text</code>, <code>/set support @name</code>.
-				Use <code>/set ad off</code> to remove the ad, or <code>/set NAME reset</code> to go back to the Render value.""".formatted(
+				<code>/set price 100</code> · <code>/set days 30</code> · <code>/set yearly 600</code> (0 hides it)
+				<code>/set limit 5</code> (0 = unlimited)
+				<code>/set channels @one, @two</code> (private: <code>-100… https://t.me/+invite</code>)
+				<code>/set ad Your text</code> · <code>/set ad_button Open | https://t.me/x</code>
+				Send a <b>photo</b> with the caption <code>/ad Your text</code> to make a picture ad; <code>/ad</code> previews it.
+				<code>/set support @name</code>
+
+				<code>off</code> removes the ad, picture, button or channels (<code>/ad off</code> removes the whole ad). <code>/set NAME reset</code> goes back to the Render value.""".formatted(
 				config.premiumPriceStars(), config.premiumDays(),
+				config.yearlyPriceStars() > 0 ? "<b>" + config.yearlyPriceStars() + " Stars</b>" : "<i>off</i>",
 				config.freeDailyLimit() > 0 ? config.freeDailyLimit() + " stickers a day" : "unlimited",
+				channels,
 				config.adText() == null ? "<i>none</i>" : escape(config.adText()),
+				config.adPhoto() == null ? "<i>none</i>" : "set",
+				config.adButton() == null ? "<i>none</i>" : escape(config.adButton().toString()),
 				escape(config.supportContact()));
 	}
 
@@ -218,7 +265,9 @@ final class AdminPanel {
 				<code>/grant ID 30</code> — give 30 days of Premium
 				<code>/grant ID lifetime</code> — give lifetime Premium
 				<code>/revoke ID</code> — remove Premium
-				<code>/set price|days|limit|ad|support VALUE</code> — change a setting
+				<code>/set NAME VALUE</code> — change a setting (prices, limit, channels, ad…)
+				<code>/ad</code> — preview the ad · <code>/ad off</code> — remove it
+				Photo with caption <code>/ad TEXT</code> — picture ad
 				<code>/broadcast TEXT</code> — message every user
 
 				Users find their ID with /myid.""";
@@ -307,24 +356,54 @@ final class AdminPanel {
 		}
 
 		var value = arguments[2].strip();
-		var isReset = value.equalsIgnoreCase("reset") || (setting == Setting.AD && value.equalsIgnoreCase("off"));
 
 		try {
-			if (setting == Setting.AD && value.equalsIgnoreCase("off")) {
-				// an empty ad is stored as "off" so it also overrides an AD_TEXT set on Render
-				monetization.updateSetting(setting, "off");
-			} else {
-				monetization.updateSetting(setting, isReset ? null : value);
-			}
+			// "off" is saved as is, so it also overrides a value set on Render
+			monetization.updateSetting(setting, value.equalsIgnoreCase("reset") ? null : value);
 		} catch (IllegalArgumentException e) {
 			send(chatId, "⚠️ " + escape(String.valueOf(e.getMessage())), null);
 			return;
 		}
 
-		send(chatId, "✅ Saved.\n\n" + settings(), null);
+		var warning = setting == Setting.CHANNELS ? channelWarnings(chatId) : "";
+		send(chatId, "✅ Saved." + warning + "\n\n" + settings(), null);
 		if (setting == Setting.PRICE || setting == Setting.DAYS || setting == Setting.LIMIT) {
 			bot.applyProfile();
 		}
+	}
+
+	/**
+	 * Checks that the bot can see the members of each channel, which needs it to be an admin there.
+	 */
+	private String channelWarnings(long adminId) {
+		var warnings = new StringBuilder();
+		for (var channel : monetization.config().channels()) {
+			try {
+				bot.execute(new GetChatMember(channel.chatId(), adminId));
+			} catch (TelegramApiException e) {
+				warnings.append("\n⚠️ I can't see the members of ").append(escape(channel.chatId()))
+						.append(": add me to the channel as an admin, or users won't be asked to join it.");
+			}
+		}
+		return warnings.toString();
+	}
+
+	private void ad(long chatId, String[] arguments) {
+		if (arguments.length > 1 && arguments[1].equalsIgnoreCase("off")) {
+			monetization.updateSetting(Setting.AD, "off");
+			monetization.updateSetting(Setting.AD_PHOTO, "off");
+			monetization.updateSetting(Setting.AD_BUTTON, "off");
+			send(chatId, "✅ Ad removed.", null);
+			return;
+		}
+
+		var config = monetization.config();
+		if (config.adText() == null && config.adPhoto() == null) {
+			send(chatId, "No ad is set. Send a photo with the caption <code>/ad Your text</code>, or use <code>/set ad Your text</code>.", null);
+			return;
+		}
+
+		bot.sendAd(chatId);
 	}
 
 	private void broadcast(long chatId, String text) {

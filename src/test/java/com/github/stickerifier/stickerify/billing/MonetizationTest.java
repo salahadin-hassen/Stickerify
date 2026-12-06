@@ -63,7 +63,7 @@ class MonetizationTest {
 	void paymentGivesPremium() {
 		monetization.recordConversion(1);
 		monetization.recordConversion(1);
-		var until = monetization.grantPremium(1, "charge", 100, NOW);
+		var until = monetization.grantPremium(1, Monetization.Plan.MONTH, "charge", 100, NOW);
 
 		assertEquals(NOW.plus(Duration.ofDays(30)), until);
 		assertTrue(monetization.isPremium(1));
@@ -72,18 +72,18 @@ class MonetizationTest {
 
 	@Test
 	void paymentsStackAndAreCountedOnce() {
-		monetization.grantPremium(1, "first", 100, NOW);
-		var until = monetization.grantPremium(1, "second", 100, NOW);
+		monetization.grantPremium(1, Monetization.Plan.MONTH, "first", 100, NOW);
+		var until = monetization.grantPremium(1, Monetization.Plan.MONTH, "second", 100, NOW);
 		assertEquals(NOW.plus(Duration.ofDays(60)), until);
 
-		var repeated = monetization.grantPremium(1, "second", 100, NOW);
+		var repeated = monetization.grantPremium(1, Monetization.Plan.MONTH, "second", 100, NOW);
 		assertEquals(until, repeated);
 		assertEquals(2, store.stats(NOW.atZone(ZoneOffset.UTC).toLocalDate(), NOW).payments());
 	}
 
 	@Test
 	void expiredPremiumIsNotActive() {
-		monetization.grantPremium(1, "old", 100, NOW.minus(Duration.ofDays(31)));
+		monetization.grantPremium(1, Monetization.Plan.MONTH, "old", 100, NOW.minus(Duration.ofDays(31)));
 
 		assertFalse(monetization.isPremium(1));
 		assertNull(monetization.premiumExpiration(1));
@@ -91,7 +91,7 @@ class MonetizationTest {
 
 	@Test
 	void refundRemovesThePaidDays() {
-		monetization.grantPremium(1, "charge", 100, NOW);
+		monetization.grantPremium(1, Monetization.Plan.MONTH, "charge", 100, NOW);
 		monetization.refund(1, "charge");
 
 		assertFalse(monetization.isPremium(1));
@@ -107,7 +107,7 @@ class MonetizationTest {
 		monetization.grantLifetime(2);
 		assertTrue(monetization.hasLifetimePremium(2));
 		assertNull(monetization.grantDays(2, 7));
-		assertNull(monetization.grantPremium(2, "charge", 100, NOW));
+		assertNull(monetization.grantPremium(2, Monetization.Plan.MONTH, "charge", 100, NOW));
 
 		monetization.revoke(1);
 		monetization.revoke(2);
@@ -172,6 +172,63 @@ class MonetizationTest {
 
 		assertEquals(0, monetization.restore(transactions));
 		assertTrue(monetization.isPremium(1));
+	}
+
+	@Test
+	void yearlyPlanGivesAYearAndItsRefundRemovesIt() {
+		var until = monetization.grantPremium(1, Monetization.Plan.YEAR, "year", 600, NOW);
+		assertEquals(NOW.plus(Duration.ofDays(365)), until);
+
+		monetization.grantPremium(1, Monetization.Plan.MONTH, "month", 100, NOW);
+		monetization.refund(1, "year");
+		assertEquals(NOW.plus(Duration.ofDays(30)), monetization.premiumExpiration(1));
+	}
+
+	@Test
+	void yearlyPlanIsOfferedOnlyWithAPrice() {
+		assertEquals(List.of(Monetization.Plan.MONTH), monetization.plans());
+		monetization.updateSetting(Setting.YEARLY, "600");
+		assertEquals(List.of(Monetization.Plan.MONTH, Monetization.Plan.YEAR), monetization.plans());
+		assertEquals(600, Monetization.Plan.YEAR.price(monetization.config()));
+	}
+
+	@Test
+	void channelsAreValidatedAndCanBeTurnedOff() {
+		assertFalse(monetization.hasChannelGate());
+		monetization.updateSetting(Setting.CHANNELS, " @first_channel, -1001234567890 https://t.me/+abcDEF ");
+
+		var channels = monetization.config().channels();
+		assertEquals(2, channels.size());
+		assertEquals("https://t.me/first_channel", channels.get(0).link());
+		assertEquals("-1001234567890", channels.get(1).chatId());
+		assertEquals("https://t.me/+abcDEF", channels.get(1).link());
+		assertTrue(monetization.hasChannelGate());
+
+		assertThrows(IllegalArgumentException.class, () -> monetization.updateSetting(Setting.CHANNELS, "t.me/nope"));
+		assertThrows(IllegalArgumentException.class, () -> monetization.updateSetting(Setting.CHANNELS, "-1001234567890"));
+		assertEquals(2, monetization.config().channels().size());
+
+		monetization.updateSetting(Setting.CHANNELS, "off");
+		assertFalse(monetization.hasChannelGate());
+	}
+
+	@Test
+	void adButtonIsValidated() {
+		monetization.updateSetting(Setting.AD_BUTTON, "Open shop | https://t.me/shop");
+		var button = java.util.Objects.requireNonNull(monetization.config().adButton());
+		assertEquals("Open shop", button.text());
+		assertEquals("https://t.me/shop", button.url());
+
+		assertThrows(IllegalArgumentException.class, () -> monetization.updateSetting(Setting.AD_BUTTON, "no link"));
+		monetization.updateSetting(Setting.AD_BUTTON, "off");
+		assertNull(monetization.config().adButton());
+	}
+
+	@Test
+	void restoreUsesThePlanOfEachPayment() {
+		var date = (int) NOW.minus(Duration.ofDays(1)).getEpochSecond();
+		assertEquals(1, monetization.restore(List.of(payment("y", 1, "premium_year", date))));
+		assertEquals(NOW.minus(Duration.ofDays(1)).plus(Duration.ofDays(365)), monetization.premiumExpiration(1));
 	}
 
 	private static StarTransaction payment(String id, long userId, String payload, int date) {

@@ -16,7 +16,6 @@ import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_ACTIVAT
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_LIFETIME;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_REFUNDED;
 import static com.github.stickerifier.stickerify.telegram.Answer.PREMIUM_STATUS;
-import static com.github.stickerifier.stickerify.telegram.Answer.SPONSORED;
 import static com.github.stickerifier.stickerify.telegram.Answer.PROCESSING;
 import static com.github.stickerifier.stickerify.telegram.Answer.STICKER_ADDED;
 import static com.github.stickerifier.stickerify.telegram.Answer.TERMS;
@@ -24,6 +23,7 @@ import static java.util.HashSet.newHashSet;
 import static java.util.concurrent.Executors.newThreadPerTaskExecutor;
 
 import com.github.stickerifier.stickerify.billing.Monetization;
+import com.github.stickerifier.stickerify.billing.Monetization.Plan;
 import com.github.stickerifier.stickerify.store.MemoryStore;
 import com.github.stickerifier.stickerify.store.PostgresStore;
 import com.github.stickerifier.stickerify.store.Store;
@@ -41,17 +41,28 @@ import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.TelegramException;
 import com.pengrad.telegrambot.UpdatesListener;
 import com.pengrad.telegrambot.model.CallbackQuery;
+import com.pengrad.telegrambot.model.ChatMember;
+import com.pengrad.telegrambot.model.LinkPreviewOptions;
+import com.pengrad.telegrambot.model.Message;
 import com.pengrad.telegrambot.model.PreCheckoutQuery;
 import com.pengrad.telegrambot.model.ResponseParameters;
 import com.pengrad.telegrambot.model.SuccessfulPayment;
 import com.pengrad.telegrambot.model.Update;
 import com.pengrad.telegrambot.model.User;
 import com.pengrad.telegrambot.model.stars.StarTransaction;
+import com.pengrad.telegrambot.model.request.InlineKeyboardButton;
+import com.pengrad.telegrambot.model.request.InlineKeyboardMarkup;
 import com.pengrad.telegrambot.model.request.InputSticker;
+import com.pengrad.telegrambot.model.request.ParseMode;
 import com.pengrad.telegrambot.model.request.LabeledPrice;
 import com.pengrad.telegrambot.model.request.ReplyParameters;
 import com.pengrad.telegrambot.model.request.richmessages.InputRichMessage;
 import com.pengrad.telegrambot.request.AddStickerToSet;
+import com.pengrad.telegrambot.request.AnswerCallbackQuery;
+import com.pengrad.telegrambot.request.EditMessageText;
+import com.pengrad.telegrambot.request.GetChatMember;
+import com.pengrad.telegrambot.request.SendMessage;
+import com.pengrad.telegrambot.request.SendPhoto;
 import com.pengrad.telegrambot.request.AnswerPreCheckoutQuery;
 import com.pengrad.telegrambot.request.BaseRequest;
 import com.pengrad.telegrambot.request.CreateNewStickerSet;
@@ -101,12 +112,19 @@ import java.util.concurrent.ThreadFactory;
  *
  * @author Roberto Cella
  */
-public record Stickerify(TelegramBot bot, Executor executor, Monetization monetization) implements UpdatesListener, ExceptionHandler, AutoCloseable {
+public record Stickerify(TelegramBot bot, Executor executor, Monetization monetization, ChannelGate gate) implements UpdatesListener, ExceptionHandler, AutoCloseable {
 
 	private static final String PREMIUM_COMMAND = "/premium";
 	private static final String PAY_SUPPORT_COMMAND = "/paysupport";
 	private static final String TERMS_COMMAND = "/terms";
 	private static final String MY_ID_COMMAND = "/myid";
+	private static final String BUY_PREFIX = "buy:";
+	private static final String GATE_TEXT = """
+			📢 <b>One quick step</b>
+
+			Join our sponsor channels below to get your sticker for free, then tap ✅ <b>Check &amp; Continue</b> to get your converted file.
+
+			💎 Premium users skip this step.""";
 	private static final StructuredLogger LOGGER = new StructuredLogger(Stickerify.class);
 	private static final @Nullable String BOT_TOKEN = System.getenv("STICKERIFY_TOKEN");
 	private static final ThreadFactory VIRTUAL_THREAD_FACTORY = Thread.ofVirtual().name("Virtual-", 0).factory();
@@ -166,6 +184,15 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	 *
 	 * @see Stickerify
 	 */
+	public Stickerify(TelegramBot bot, Executor executor, Monetization monetization) {
+		this(bot, executor, monetization, new ChannelGate());
+	}
+
+	/**
+	 * Instantiate the bot processing requests with an arbitrary executor, monetization settings and channel gate state.
+	 *
+	 * @see Stickerify
+	 */
 	public Stickerify {
 		bot.setUpdatesListener(this, this, new GetUpdates().timeout(50));
 	}
@@ -178,12 +205,16 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 			} else if (update.callbackQuery() != null) {
 				answerCallback(update.callbackQuery());
 			} else if (update.message() != null) {
-				var request = new TelegramRequest(update.message());
-				ScopedValue.where(REQUEST_DETAILS_VALUE, request.toRequestDetails()).run(() -> answer(request));
+				handle(update.message());
 			}
 		}));
 
 		return UpdatesListener.CONFIRMED_UPDATES_ALL;
+	}
+
+	private void handle(Message message) {
+		var request = new TelegramRequest(message);
+		ScopedValue.where(REQUEST_DETAILS_VALUE, request.toRequestDetails()).run(() -> answer(request));
 	}
 
 	/**
@@ -244,10 +275,12 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	}
 
 	private void answerPreCheckout(PreCheckoutQuery query) {
-		var isValid = Monetization.PREMIUM_PAYLOAD.equals(query.invoicePayload())
+		var plan = Plan.ofPayload(query.invoicePayload());
+		var isValid = plan != null
+				&& monetization.plans().contains(plan)
 				&& Monetization.STARS_CURRENCY.equals(query.currency())
 				&& query.totalAmount() != null
-				&& query.totalAmount() == monetization.config().premiumPriceStars();
+				&& query.totalAmount() == plan.price(monetization.config());
 
 		var answer = isValid
 				? new AnswerPreCheckoutQuery(query.id())
@@ -262,7 +295,8 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 
 	private void answerPayment(TelegramRequest request, SuccessfulPayment payment) {
 		var userId = request.message().from().id();
-		var until = monetization.grantPremium(userId, payment.telegramPaymentChargeId(), payment.totalAmount(), monetization.now());
+		var plan = Objects.requireNonNullElse(Plan.ofPayload(payment.invoicePayload()), Plan.MONTH);
+		var until = monetization.grantPremium(userId, plan, payment.telegramPaymentChargeId(), payment.totalAmount(), monetization.now());
 		LOGGER.at(Level.INFO).log("Received a payment of {} Stars", payment.totalAmount());
 
 		if (until == null) {
@@ -279,11 +313,148 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 	}
 
 	private void answerCallback(CallbackQuery query) {
-		var panel = new AdminPanel(this);
 		var data = query.data();
-		if (data != null && data.startsWith(AdminPanel.CALLBACK_PREFIX) && query.from() != null && panel.isAdmin(query.from().id())) {
-			panel.onCallback(query);
+		if (data == null || query.from() == null) {
+			return;
 		}
+
+		var panel = new AdminPanel(this);
+		if (data.startsWith(AdminPanel.CALLBACK_PREFIX) && panel.isAdmin(query.from().id())) {
+			panel.onCallback(query);
+		} else if (data.equals(ChannelGate.CHECK)) {
+			checkGate(query);
+		} else if (data.equals(ChannelGate.PREMIUM)) {
+			acknowledge(query, null);
+			var message = query.maybeInaccessibleMessage();
+			if (message != null) {
+				sendPremiumOffer(message.chat().id());
+			}
+		} else if (data.startsWith(BUY_PREFIX)) {
+			acknowledge(query, null);
+			var plan = Plan.ofPayload(data.substring(BUY_PREFIX.length()));
+			var message = query.maybeInaccessibleMessage();
+			if (plan != null && message != null && monetization.plans().contains(plan)) {
+				sendPremiumInvoice(message.chat().id(), plan);
+			}
+		}
+	}
+
+	private void acknowledge(CallbackQuery query, @Nullable String alert) {
+		var answer = new AnswerCallbackQuery(query.id());
+		if (alert != null) {
+			answer.text(alert).showAlert(true);
+		}
+
+		try {
+			execute(answer);
+		} catch (TelegramApiException e) {
+			LOGGER.at(Level.WARN).setCause(e).log("Unable to answer the button tap");
+		}
+	}
+
+	/**
+	 * Lets a free user continue when they joined every sponsor channel; otherwise sends them the channels to join
+	 * and keeps their file until they tap Check & Continue.
+	 *
+	 * @return {@code true} if the file can be converted now
+	 */
+	private boolean passesChannelGate(TelegramRequest request) {
+		var user = request.message().from();
+		if (user == null || !monetization.hasChannelGate() || monetization.isPremium(user.id())
+				|| gate.isRecentlyVerified(user.id(), monetization.now())) {
+			return true;
+		}
+
+		var missing = missingChannels(user.id());
+		if (missing.isEmpty()) {
+			gate.markVerified(user.id(), monetization.now(), false);
+			return true;
+		}
+
+		LOGGER.at(Level.INFO).log("Asking the user to join the sponsor channels");
+		gate.hold(user.id(), request.message());
+
+		var message = new SendMessage(request.getChatId(), GATE_TEXT)
+				.parseMode(ParseMode.HTML)
+				.linkPreviewOptions(new LinkPreviewOptions().isDisabled(true))
+				.replyParameters(new ReplyParameters(request.getMessageId()).allowSendingWithoutReply(true))
+				.replyMarkup(gateKeyboard(missing));
+		try {
+			execute(message);
+		} catch (TelegramApiException e) {
+			processTelegramFailure(e, true);
+		}
+		return false;
+	}
+
+	private void checkGate(CallbackQuery query) {
+		var userId = query.from().id();
+		var missing = missingChannels(userId);
+		if (!missing.isEmpty()) {
+			acknowledge(query, "Join " + (missing.size() == 1 ? "the channel" : "all " + missing.size() + " channels") + " first, then tap Check & Continue again.");
+			return;
+		}
+
+		acknowledge(query, null);
+		gate.markVerified(userId, monetization.now(), true);
+		var pending = gate.take(userId);
+
+		var message = query.maybeInaccessibleMessage();
+		if (message != null) {
+			var text = pending == null ? "✅ Thanks for joining! Send me your file again." : "✅ Thanks for joining! Making your sticker…";
+			try {
+				execute(new EditMessageText(message.chat().id(), message.messageId(), text));
+			} catch (TelegramApiException e) {
+				LOGGER.at(Level.WARN).setCause(e).log("Unable to update the join message");
+			}
+		}
+
+		if (pending != null) {
+			handle(pending);
+		}
+	}
+
+	/**
+	 * @return the sponsor channels the user hasn't joined. Channels the bot can't check are skipped, so a wrong
+	 * setting never blocks users: the bot must be an admin of each channel to see its members.
+	 */
+	private List<Monetization.Channel> missingChannels(long userId) {
+		var missing = new ArrayList<Monetization.Channel>();
+		for (var channel : monetization.config().channels()) {
+			try {
+				var member = execute(new GetChatMember(channel.chatId(), userId)).chatMember();
+				if (member == null || !isMember(member)) {
+					missing.add(channel);
+				}
+			} catch (TelegramApiException e) {
+				LOGGER.at(Level.WARN).setCause(e).log("Unable to check membership of {}: make the bot an admin of the channel", channel.chatId());
+			}
+		}
+		return missing;
+	}
+
+	private static boolean isMember(ChatMember member) {
+		return switch (member.status()) {
+			case creator, administrator, member -> true;
+			case restricted -> Boolean.TRUE.equals(member.isMember());
+			case null, default -> false;
+		};
+	}
+
+	private InlineKeyboardMarkup gateKeyboard(List<Monetization.Channel> channels) {
+		var rows = new ArrayList<InlineKeyboardButton[]>();
+		for (int i = 0; i < channels.size(); i++) {
+			rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton((i + 1) + ". 📢 Join Channel").url(channels.get(i).link())});
+		}
+		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("✅ Check & Continue").callbackData(ChannelGate.CHECK)});
+		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("💎 Remove Ads · " + priceSummary()).callbackData(ChannelGate.PREMIUM)});
+		return new InlineKeyboardMarkup(rows.toArray(InlineKeyboardButton[][]::new));
+	}
+
+	private String priceSummary() {
+		var config = monetization.config();
+		var month = config.premiumPriceStars() + " ⭐/" + (config.premiumDays() == 30 ? "mo" : config.premiumDays() + "d");
+		return config.yearlyPriceStars() > 0 ? month + " · " + config.yearlyPriceStars() + " ⭐/yr" : month;
 	}
 
 	private void answerPremium(TelegramRequest request) {
@@ -298,14 +469,48 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 			answerText(PREMIUM_STATUS.getText().formatted(DATE_FORMATTER.format(expiration)), request);
 		}
 
-		sendPremiumInvoice(request);
+		sendPremiumOffer(request.getChatId());
 	}
 
-	private void sendPremiumInvoice(TelegramRequest request) {
+	/**
+	 * Sends the invoice when there is a single plan, otherwise lets the user pick monthly or yearly.
+	 */
+	private void sendPremiumOffer(long chatId) {
+		var plans = monetization.plans();
+		if (plans.size() == 1) {
+			sendPremiumInvoice(chatId, plans.getFirst());
+			return;
+		}
+
 		var config = monetization.config();
-		var description = "Unlimited stickers and no ads for " + config.premiumDays() + " days. One-time payment, it does not renew automatically.";
-		var invoice = new SendInvoice(request.getChatId(), "Premium", description, Monetization.PREMIUM_PAYLOAD,
-				Monetization.STARS_CURRENCY, List.of(new LabeledPrice("Premium", config.premiumPriceStars())));
+		// a 30-day plan is compared with 12 months, as people do; other lengths by days
+		var periodsPerYear = config.premiumDays() == 30 ? 12 : Monetization.YEAR_DAYS / (double) config.premiumDays();
+		var monthly = config.premiumPriceStars() * periodsPerYear;
+		var saving = (int) Math.round(100 * (1 - config.yearlyPriceStars() / monthly));
+		var yearLabel = "⭐ 1 year · " + config.yearlyPriceStars() + " Stars" + (saving >= 5 ? " (save " + saving + "%)" : "");
+		var monthLabel = "⭐ " + (config.premiumDays() == 30 ? "1 month" : config.premiumDays() + " days") + " · " + config.premiumPriceStars() + " Stars";
+
+		var keyboard = new InlineKeyboardMarkup(
+				new InlineKeyboardButton[] {new InlineKeyboardButton(monthLabel).callbackData(BUY_PREFIX + Plan.MONTH.payload())},
+				new InlineKeyboardButton[] {new InlineKeyboardButton(yearLabel).callbackData(BUY_PREFIX + Plan.YEAR.payload())});
+		var message = new SendMessage(chatId, "💎 <b>Premium</b>: unlimited stickers, no ads and no channels to join.\n\nPick a plan:")
+				.parseMode(ParseMode.HTML)
+				.replyMarkup(keyboard);
+
+		try {
+			execute(message);
+		} catch (TelegramApiException e) {
+			processTelegramFailure(e, true);
+		}
+	}
+
+	private void sendPremiumInvoice(long chatId, Plan plan) {
+		var config = monetization.config();
+		var period = plan == Plan.YEAR ? "1 year" : plan.days(config) + " days";
+		var description = "Unlimited stickers, no ads and no channels to join for " + period + ". One-time payment, it does not renew automatically.";
+		var title = plan == Plan.YEAR ? "Premium · 1 year" : "Premium · " + period;
+		var invoice = new SendInvoice(chatId, title, description, plan.payload(),
+				Monetization.STARS_CURRENCY, List.of(new LabeledPrice(title, plan.price(config))));
 
 		try {
 			execute(invoice);
@@ -328,11 +533,40 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 			return;
 		}
 
-		var adText = monetization.config().adText();
-		if (adText != null) {
-			answerText(SPONSORED.getText().formatted(adText), request);
+		var config = monetization.config();
+		if (config.adText() != null || config.adPhoto() != null) {
+			sendAd(request.getChatId());
 		} else if (monetization.hasDailyLimit()) {
 			answerText(FREE_FOOTER.getText().formatted(monetization.remainingToday(user.id())), request);
+		}
+	}
+
+	/**
+	 * Sends the sponsored message: text, optional picture and link button, plus a button to remove ads.
+	 */
+	void sendAd(long chatId) {
+		var config = monetization.config();
+		var rows = new ArrayList<InlineKeyboardButton[]>();
+		if (config.adButton() != null) {
+			rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton(config.adButton().text()).url(config.adButton().url())});
+		}
+		rows.add(new InlineKeyboardButton[] {new InlineKeyboardButton("💎 Remove ads").callbackData(ChannelGate.PREMIUM)});
+		var keyboard = new InlineKeyboardMarkup(rows.toArray(InlineKeyboardButton[][]::new));
+
+		var text = config.adText() == null ? "" : AdminPanel.escape(config.adText());
+		var html = "<i>Sponsored</i>" + (text.isEmpty() ? "" : "\n\n" + text);
+
+		try {
+			if (config.adPhoto() != null) {
+				execute(new SendPhoto(chatId, config.adPhoto()).caption(html).parseMode(ParseMode.HTML)
+						.replyMarkup(keyboard).disableNotification(true));
+			} else {
+				execute(new SendMessage(chatId, html).parseMode(ParseMode.HTML)
+						.linkPreviewOptions(new LinkPreviewOptions().isDisabled(true))
+						.replyMarkup(keyboard).disableNotification(true));
+			}
+		} catch (TelegramApiException e) {
+			LOGGER.at(Level.WARN).setCause(e).log("Unable to send the sponsored message");
 		}
 	}
 
@@ -371,6 +605,8 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 		var panel = new AdminPanel(this);
 		if (from != null && AdminPanel.isAdminCommand(message.text()) && panel.isAdmin(from.id())) {
 			panel.onCommand(message);
+		} else if (from != null && message.photo() != null && AdminPanel.isAdCaption(message.caption()) && panel.isAdmin(from.id())) {
+			panel.onAdPhoto(message);
 		} else if (message.successfulPayment() != null) {
 			answerPayment(request, message.successfulPayment());
 		} else if (message.refundedPayment() != null) {
@@ -387,8 +623,8 @@ public record Stickerify(TelegramBot bot, Executor executor, Monetization moneti
 			LOGGER.at(Level.INFO).log("Daily limit reached");
 
 			answerText(LIMIT_REACHED.getText().formatted(monetization.config().freeDailyLimit()), request);
-			sendPremiumInvoice(request);
-		} else {
+			sendPremiumOffer(request.getChatId());
+		} else if (file == TelegramFile.NOT_SUPPORTED || !file.canBeDownloaded() || passesChannelGate(request)) {
 			answerFile(request, file);
 		}
 	}

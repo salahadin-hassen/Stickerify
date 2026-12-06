@@ -82,13 +82,13 @@ abstract class StoreContract {
 	@Test
 	void paymentsAndRefunds() {
 		var store = store();
-		assertTrue(store.savePayment("a", 1, 100, NOW));
-		assertFalse(store.savePayment("a", 1, 100, NOW));
-		assertTrue(store.savePayment("b", 2, 150, NOW.minus(Duration.ofDays(40))));
+		assertTrue(store.savePayment("a", 1, 100, 30, NOW));
+		assertFalse(store.savePayment("a", 1, 100, 30, NOW));
+		assertTrue(store.savePayment("b", 2, 150, 365, NOW.minus(Duration.ofDays(40))));
 
-		assertTrue(store.refundPayment("b"));
-		assertFalse(store.refundPayment("b"));
-		assertFalse(store.refundPayment("missing"));
+		assertEquals(365, store.refundPayment("b"));
+		assertEquals(0, store.refundPayment("b"));
+		assertEquals(0, store.refundPayment("missing"));
 
 		var stats = store.stats(TODAY, NOW);
 		assertEquals(1, stats.payments());
@@ -98,6 +98,7 @@ abstract class StoreContract {
 
 		var recent = store.recentPayments(10);
 		assertEquals("a", recent.getFirst().chargeId());
+		assertEquals(30, recent.getFirst().days());
 		assertTrue(recent.get(1).refunded());
 	}
 

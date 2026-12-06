@@ -26,12 +26,6 @@ public enum Answer {
 	FREE_FOOTER("""
 			Free stickers left today: **%d**. Get unlimited stickers and no ads with /premium
 			"""),
-	SPONSORED("""
-			**Sponsored**
-			%s
-
-			Remove ads with /premium
-			"""),
 	PREMIUM_STATUS("""
 			You have **Premium** until **%s**. Buying again adds more days to it.
 			"""),
@@ -55,8 +49,8 @@ public enum Answer {
 	TERMS("""
 			**Terms of service**
 
-			- Premium is a one-time payment in Telegram Stars that unlocks unlimited stickers and removes ads for the period shown at purchase. It does not renew automatically.
-			- Free users can create a limited number of stickers each day.
+			- Premium is a one-time payment in Telegram Stars, monthly or yearly, that unlocks unlimited stickers, removes ads and skips joining channels for the period shown at purchase. It does not renew automatically.
+			- Free users can create a limited number of stickers each day, see sponsored messages, and may be asked to join sponsor channels before a sticker is made.
 			- Only send media you have the right to use. Stickers are added to packs owned by your Telegram account.
 			- The service is provided as is and may change or stop at any time. For payment issues use /paysupport.
 			"""),
@@ -92,9 +86,10 @@ public enum Answer {
 
 			- The files you send are downloaded only to convert them, and deleted right after.
 			- Converted stickers are stored by Telegram in sticker packs owned by your account. You can delete them anytime through @Stickers.
-			- The bot keeps your Telegram user ID in memory to count your daily stickers, and technical logs with your user ID are kept by the hosting provider.
+			- The bot stores your Telegram ID, username and first name, how many stickers you made and your Premium status, to apply the daily limit and Premium. Technical logs with your user ID are kept by the hosting provider.
+			- When you're asked to join sponsor channels, the bot only checks whether you are a member of them.
 			- Payments are handled entirely by Telegram: the bot never sees your card or bank details.
-			- Your data is never sold or shared with advertisers. Sponsored messages are the same for everyone and don't use your data.
+			- Your data is never sold or shared with advertisers or channel sponsors. Sponsored messages are the same for everyone and don't use your data.
 			"""),
 	PROCESSING("""
 			<tg-thinking>Processing file...</tg-thinking>

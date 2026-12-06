@@ -15,7 +15,9 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -27,6 +29,9 @@ import java.util.stream.Collectors;
 public final class Monetization {
 
 	public static final String PREMIUM_PAYLOAD = "premium";
+	public static final String PREMIUM_YEAR_PAYLOAD = "premium_year";
+	public static final int YEAR_DAYS = 365;
+	public static final int MAX_CHANNELS = 5;
 	public static final String STARS_CURRENCY = "XTR";
 	public static final String DEFAULT_SUPPORT_CONTACT = "@Sahelyon";
 
@@ -124,17 +129,33 @@ public final class Monetization {
 	 * Extends the Premium period of the user after a payment, ignoring payments that were already processed.
 	 *
 	 * @param userId the user who paid
+	 * @param plan the plan that was bought
 	 * @param chargeId the Telegram payment charge identifier
 	 * @param amount the Stars paid
 	 * @param paidAt when the payment happened
 	 * @return the new expiration of the Premium period, {@code null} if the user has lifetime Premium
 	 */
-	public @Nullable Instant grantPremium(long userId, String chargeId, int amount, Instant paidAt) {
-		if (!store.savePayment(chargeId, userId, amount, paidAt)) {
+	public @Nullable Instant grantPremium(long userId, Plan plan, String chargeId, int amount, Instant paidAt) {
+		var days = plan.days(config);
+		if (!store.savePayment(chargeId, userId, amount, days, paidAt)) {
 			return premiumExpiration(userId);
 		}
 
-		return extend(userId, config.premiumDays(), paidAt, Grant.PAYMENT);
+		return extend(userId, days, paidAt, Grant.PAYMENT);
+	}
+
+	/**
+	 * @return the plans users can buy right now: the monthly one, plus the yearly one if it has a price
+	 */
+	public List<Plan> plans() {
+		return config.yearlyPriceStars() > 0 ? List.of(Plan.MONTH, Plan.YEAR) : List.of(Plan.MONTH);
+	}
+
+	/**
+	 * Whether free users must join the sponsor channels before converting a file.
+	 */
+	public boolean hasChannelGate() {
+		return !config.channels().isEmpty();
 	}
 
 	/**
@@ -161,14 +182,15 @@ public final class Monetization {
 	 * Removes the Premium days bought with a refunded payment.
 	 */
 	public void refund(long userId, String chargeId) {
-		if (!store.refundPayment(chargeId)) {
+		var days = store.refundPayment(chargeId);
+		if (days == 0) {
 			return;
 		}
 
 		var grant = store.premium(userId);
 		var until = grant.map(Grant::until).orElse(null);
 		if (grant.isPresent() && until != null) {
-			store.savePremium(userId, until.minus(Duration.ofDays(config.premiumDays())), grant.get().source());
+			store.savePremium(userId, until.minus(Duration.ofDays(days)), grant.get().source());
 		}
 	}
 
@@ -187,18 +209,20 @@ public final class Monetization {
 
 		var payments = transactions.stream()
 				.filter(transaction -> transaction.source() instanceof TransactionPartnerUser user
-						&& PREMIUM_PAYLOAD.equals(user.invoicePayload()))
+						&& Plan.ofPayload(user.invoicePayload()) != null)
 				.sorted(Comparator.comparingInt(StarTransaction::date))
 				.toList();
 
 		for (var transaction : payments) {
-			var userId = ((TransactionPartnerUser) Objects.requireNonNull(transaction.source())).user().id();
-			if (store.savePayment(transaction.id(), userId, transaction.amount(), Instant.ofEpochSecond(transaction.date()))) {
+			var source = (TransactionPartnerUser) Objects.requireNonNull(transaction.source());
+			var userId = source.user().id();
+			var days = Objects.requireNonNull(Plan.ofPayload(source.invoicePayload())).days(config);
+			if (store.savePayment(transaction.id(), userId, transaction.amount(), days, Instant.ofEpochSecond(transaction.date()))) {
 				added++;
 				if (refunded.containsKey(transaction.id())) {
 					store.refundPayment(transaction.id());
 				} else {
-					extend(userId, config.premiumDays(), Instant.ofEpochSecond(transaction.date()), Grant.PAYMENT);
+					extend(userId, days, Instant.ofEpochSecond(transaction.date()), Grant.PAYMENT);
 				}
 			}
 		}
@@ -230,8 +254,12 @@ public final class Monetization {
 	public enum Setting {
 		PRICE("price"),
 		DAYS("days"),
+		YEARLY("yearly"),
 		LIMIT("limit"),
 		AD("ad"),
+		AD_PHOTO("ad_photo"),
+		AD_BUTTON("ad_button"),
+		CHANNELS("channels"),
 		SUPPORT("support");
 
 		private final String key;
@@ -253,10 +281,21 @@ public final class Monetization {
 			switch (this) {
 				case PRICE -> requireNumber(trimmed, 1, 100_000);
 				case DAYS -> requireNumber(trimmed, 1, 3650);
+				case YEARLY -> requireNumber(trimmed, 0, 1_000_000);
 				case LIMIT -> requireNumber(trimmed, 0, 10_000);
-				case AD, SUPPORT -> {
+				case AD, AD_PHOTO, SUPPORT -> {
 					if (trimmed.isEmpty() || trimmed.length() > 500) {
 						throw new IllegalArgumentException("Use between 1 and 500 characters.");
+					}
+				}
+				case AD_BUTTON -> {
+					if (!isOff(trimmed)) {
+						AdButton.parse(trimmed);
+					}
+				}
+				case CHANNELS -> {
+					if (!isOff(trimmed)) {
+						return Channel.parseAll(trimmed).stream().map(Channel::toString).collect(Collectors.joining(", "));
 					}
 				}
 			}
@@ -274,16 +313,31 @@ public final class Monetization {
 			}
 		}
 
+		static boolean isOff(@Nullable String value) {
+			return value != null && value.strip().equalsIgnoreCase("off");
+		}
+
 		static Config apply(Config base, Map<String, String> settings) {
 			var price = settings.containsKey(PRICE.key) ? Integer.parseInt(settings.get(PRICE.key)) : base.premiumPriceStars();
 			var days = settings.containsKey(DAYS.key) ? Integer.parseInt(settings.get(DAYS.key)) : base.premiumDays();
+			var yearly = settings.containsKey(YEARLY.key) ? Integer.parseInt(settings.get(YEARLY.key)) : base.yearlyPriceStars();
 			var limit = settings.containsKey(LIMIT.key) ? Integer.parseInt(settings.get(LIMIT.key)) : base.freeDailyLimit();
-			var ad = settings.containsKey(AD.key) ? settings.get(AD.key) : base.adText();
-			if ("off".equalsIgnoreCase(ad)) {
-				ad = null;
-			}
+			var ad = text(settings, AD, base.adText());
+			var adPhoto = text(settings, AD_PHOTO, base.adPhoto());
+			var adButton = settings.containsKey(AD_BUTTON.key)
+					? (isOff(settings.get(AD_BUTTON.key)) ? null : AdButton.parse(settings.get(AD_BUTTON.key)))
+					: base.adButton();
+			var channels = settings.containsKey(CHANNELS.key)
+					? (isOff(settings.get(CHANNELS.key)) ? List.<Channel>of() : Channel.parseAll(settings.get(CHANNELS.key)))
+					: base.channels();
 			var support = settings.containsKey(SUPPORT.key) ? settings.get(SUPPORT.key) : base.supportContact();
-			return new Config(limit, price, days, ad, Objects.requireNonNull(support), base.lifetimeUsers(), base.adminIds());
+			return new Config(limit, price, days, yearly, ad, adPhoto, adButton, Objects.requireNonNull(support), channels,
+					base.lifetimeUsers(), base.adminIds());
+		}
+
+		private static @Nullable String text(Map<String, String> settings, Setting setting, @Nullable String fallback) {
+			var value = settings.containsKey(setting.key) ? settings.get(setting.key) : fallback;
+			return isOff(value) ? null : value;
 		}
 	}
 
@@ -294,12 +348,17 @@ public final class Monetization {
 	 * @param premiumPriceStars price of Premium in Telegram Stars
 	 * @param premiumDays how many days of Premium a payment buys
 	 * @param adText sponsored message shown to free users, in Markdown, {@code null} to show none
+	 * @param yearlyPriceStars price of a year of Premium in Telegram Stars, 0 to not offer it
+	 * @param adPhoto picture shown with the sponsored message (a URL or a Telegram file id), {@code null} for none
+	 * @param adButton link button under the sponsored message, {@code null} for none
 	 * @param supportContact who users should contact for payment issues
+	 * @param channels channels free users must join before converting a file, empty for none
 	 * @param lifetimeUsers numeric identifiers of users with lifetime Premium
 	 * @param adminIds numeric identifiers of the users who can use the admin panel
 	 */
-	public record Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact,
-						 Set<String> lifetimeUsers, Set<String> adminIds) {
+	public record Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, int yearlyPriceStars,
+						 @Nullable String adText, @Nullable String adPhoto, @Nullable AdButton adButton, String supportContact,
+						 List<Channel> channels, Set<String> lifetimeUsers, Set<String> adminIds) {
 
 		public Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact) {
 			this(freeDailyLimit, premiumPriceStars, premiumDays, adText, supportContact, Set.of(), Set.of());
@@ -309,13 +368,24 @@ public final class Monetization {
 			this(freeDailyLimit, premiumPriceStars, premiumDays, adText, supportContact, lifetimeUsers, Set.of());
 		}
 
+		public Config(int freeDailyLimit, int premiumPriceStars, int premiumDays, @Nullable String adText, String supportContact,
+					  Set<String> lifetimeUsers, Set<String> adminIds) {
+			this(freeDailyLimit, premiumPriceStars, premiumDays, 0, adText, null, null, supportContact, List.of(), lifetimeUsers, adminIds);
+		}
+
 		public static Config fromEnvironment() {
+			var button = textEnv("AD_BUTTON");
+			var channels = textEnv("SPONSOR_CHANNELS");
 			return new Config(
 					intEnv("FREE_DAILY_LIMIT", 5),
 					intEnv("PREMIUM_PRICE_STARS", 100),
 					intEnv("PREMIUM_DAYS", 30),
+					intEnv("PREMIUM_YEAR_PRICE_STARS", 600),
 					textEnv("AD_TEXT"),
+					textEnv("AD_PHOTO"),
+					button == null ? null : AdButton.tryParse(button),
 					Objects.requireNonNullElse(textEnv("SUPPORT_CONTACT"), DEFAULT_SUPPORT_CONTACT),
+					channels == null ? List.of() : Channel.tryParseAll(channels),
 					parseIds(textEnv("PREMIUM_USERS")),
 					parseIds(textEnv("ADMIN_IDS")));
 		}
@@ -350,6 +420,110 @@ public final class Monetization {
 		private static @Nullable String textEnv(String name) {
 			var value = System.getenv(name);
 			return value == null || value.isBlank() ? null : value.strip();
+		}
+	}
+
+	/**
+	 * A Premium plan users can buy with Stars.
+	 */
+	public enum Plan {
+		MONTH(PREMIUM_PAYLOAD),
+		YEAR(PREMIUM_YEAR_PAYLOAD);
+
+		private final String payload;
+
+		Plan(String payload) {
+			this.payload = payload;
+		}
+
+		public String payload() {
+			return payload;
+		}
+
+		public int days(Config config) {
+			return this == YEAR ? YEAR_DAYS : config.premiumDays();
+		}
+
+		public int price(Config config) {
+			return this == YEAR ? config.yearlyPriceStars() : config.premiumPriceStars();
+		}
+
+		public static @Nullable Plan ofPayload(@Nullable String payload) {
+			return Arrays.stream(values()).filter(plan -> plan.payload.equals(payload)).findFirst().orElse(null);
+		}
+	}
+
+	/**
+	 * A channel users must join, written as {@code @username} for public channels,
+	 * or {@code -100123456789 https://t.me/+invite} for private ones.
+	 *
+	 * @param chatId what the bot uses to check membership
+	 * @param link where the Join button leads
+	 */
+	public record Channel(String chatId, String link) {
+
+		private static final String PUBLIC = "@[A-Za-z][A-Za-z0-9_]{3,31}";
+		private static final String PRIVATE = "-100\\d{5,20}";
+		private static final String LINK = "https://t\\.me/\\S+";
+
+		static List<Channel> parseAll(String value) {
+			var entries = Arrays.stream(value.split("[,\\n]+")).map(String::strip).filter(entry -> !entry.isEmpty()).toList();
+			if (entries.isEmpty() || entries.size() > MAX_CHANNELS) {
+				throw new IllegalArgumentException("List from 1 to " + MAX_CHANNELS + " channels, separated by commas.");
+			}
+			return entries.stream().map(Channel::parse).toList();
+		}
+
+		static List<Channel> tryParseAll(String value) {
+			try {
+				return parseAll(value);
+			} catch (IllegalArgumentException _) {
+				return List.of();
+			}
+		}
+
+		static Channel parse(String entry) {
+			var parts = entry.strip().split("\\s+");
+			if (parts.length == 1 && parts[0].matches(PUBLIC)) {
+				return new Channel(parts[0], "https://t.me/" + parts[0].substring(1));
+			}
+			if (parts.length == 2 && parts[0].matches(PRIVATE) && parts[1].matches(LINK)) {
+				return new Channel(parts[0], parts[1]);
+			}
+			throw new IllegalArgumentException("Write public channels as @name, and private ones as -100… followed by the invite link: " + entry);
+		}
+
+		@Override
+		public String toString() {
+			return chatId.startsWith("@") ? chatId : chatId + " " + link;
+		}
+	}
+
+	/**
+	 * The link button under the sponsored message, written as {@code Text | https://link}.
+	 */
+	public record AdButton(String text, String url) {
+
+		static AdButton parse(String value) {
+			var parts = value.split("\\|", 2);
+			if (parts.length != 2 || parts[0].isBlank() || parts[0].strip().length() > 64
+					|| !parts[1].strip().toLowerCase(Locale.ROOT).matches("(https?|tg)://\\S+")) {
+				throw new IllegalArgumentException("Write the button as: Text | https://link");
+			}
+			return new AdButton(parts[0].strip(), parts[1].strip());
+		}
+
+		static @Nullable AdButton tryParse(String value) {
+			try {
+				return parse(value);
+			} catch (IllegalArgumentException _) {
+				return null;
+			}
+		}
+
+		@Override
+		public String toString() {
+			return text + " | " + url;
 		}
 	}
 }

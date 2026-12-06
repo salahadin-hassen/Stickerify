@@ -436,6 +436,24 @@ public final class MockResponses {
 			""").build();
 
 	static MockResponse preCheckoutQuery(int amount) {
+		return preCheckoutQuery(amount, "premium");
+	}
+
+	static MockResponse chatMember(String status) {
+		return new MockResponse.Builder().body("""
+				{
+					ok: true,
+					result: {
+						status: "%s",
+						user: {
+							id: 123456
+						}
+					}
+				}
+				""".formatted(status)).build();
+	}
+
+	static MockResponse preCheckoutQuery(int amount, String payload) {
 		return new MockResponse.Builder().body("""
 				{
 					ok: true,
@@ -449,12 +467,12 @@ public final class MockResponses {
 								},
 								currency: "XTR",
 								total_amount: %d,
-								invoice_payload: "premium"
+								invoice_payload: "%s"
 							}
 						}
 					]
 				}
-				""".formatted(amount)).build();
+				""".formatted(amount, payload)).build();
 	}
 
 	static final MockResponse SUCCESSFUL_PAYMENT = new MockResponse.Builder().body("""

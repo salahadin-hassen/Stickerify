@@ -57,19 +57,19 @@ public final class MemoryStore implements Store {
 	}
 
 	@Override
-	public boolean savePayment(String chargeId, long userId, int amount, Instant paidAt) {
-		return payments.putIfAbsent(chargeId, new PaymentInfo(chargeId, userId, username(userId), amount, paidAt, false)) == null;
+	public boolean savePayment(String chargeId, long userId, int amount, int days, Instant paidAt) {
+		return payments.putIfAbsent(chargeId, new PaymentInfo(chargeId, userId, username(userId), amount, days, paidAt, false)) == null;
 	}
 
 	@Override
-	public synchronized boolean refundPayment(String chargeId) {
+	public synchronized int refundPayment(String chargeId) {
 		var payment = payments.get(chargeId);
 		if (payment == null || payment.refunded()) {
-			return false;
+			return 0;
 		}
 
-		payments.put(chargeId, new PaymentInfo(chargeId, payment.userId(), payment.username(), payment.amount(), payment.paidAt(), true));
-		return true;
+		payments.put(chargeId, new PaymentInfo(chargeId, payment.userId(), payment.username(), payment.amount(), payment.days(), payment.paidAt(), true));
+		return payment.days();
 	}
 
 	@Override

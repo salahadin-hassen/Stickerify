@@ -59,6 +59,7 @@ public final class PostgresStore implements Store {
 				paid_at TIMESTAMPTZ NOT NULL,
 				refunded BOOLEAN NOT NULL DEFAULT FALSE
 			);
+			ALTER TABLE payments ADD COLUMN IF NOT EXISTS days INT NOT NULL DEFAULT 30;
 			CREATE TABLE IF NOT EXISTS settings (
 				key TEXT PRIMARY KEY,
 				value TEXT NOT NULL
@@ -173,16 +174,17 @@ public final class PostgresStore implements Store {
 	}
 
 	@Override
-	public boolean savePayment(String chargeId, long userId, int amount, Instant paidAt) {
+	public boolean savePayment(String chargeId, long userId, int amount, int days, Instant paidAt) {
 		return update("""
-				INSERT INTO payments (charge_id, user_id, amount, paid_at) VALUES (?, ?, ?, ?)
+				INSERT INTO payments (charge_id, user_id, amount, days, paid_at) VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (charge_id) DO NOTHING
-				""", chargeId, userId, amount, time(paidAt)) > 0;
+				""", chargeId, userId, amount, days, time(paidAt)) > 0;
 	}
 
 	@Override
-	public boolean refundPayment(String chargeId) {
-		return update("UPDATE payments SET refunded = TRUE WHERE charge_id = ? AND NOT refunded", chargeId) > 0;
+	public int refundPayment(String chargeId) {
+		return query("UPDATE payments SET refunded = TRUE WHERE charge_id = ? AND NOT refunded RETURNING days",
+				rs -> rs.next() ? rs.getInt(1) : 0, chargeId);
 	}
 
 	@Override
@@ -274,14 +276,14 @@ public final class PostgresStore implements Store {
 	@Override
 	public List<PaymentInfo> recentPayments(int limit) {
 		return query("""
-				SELECT p.charge_id, p.user_id, u.username, p.amount, p.paid_at, p.refunded
+				SELECT p.charge_id, p.user_id, u.username, p.amount, p.days, p.paid_at, p.refunded
 				FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.paid_at DESC LIMIT ?
 				""", rs -> {
 			var payments = new ArrayList<PaymentInfo>();
 			while (rs.next()) {
-				var paidAt = instant(rs, 5);
-				payments.add(new PaymentInfo(text(rs, 1), rs.getLong(2), rs.getString(3), rs.getInt(4),
-						paidAt == null ? Instant.EPOCH : paidAt, rs.getBoolean(6)));
+				var paidAt = instant(rs, 6);
+				payments.add(new PaymentInfo(text(rs, 1), rs.getLong(2), rs.getString(3), rs.getInt(4), rs.getInt(5),
+						paidAt == null ? Instant.EPOCH : paidAt, rs.getBoolean(7)));
 			}
 			return payments;
 		}, limit);

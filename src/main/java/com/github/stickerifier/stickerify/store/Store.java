@@ -40,16 +40,17 @@ public interface Store {
 	/**
 	 * Saves a payment, unless one with the same charge identifier exists.
 	 *
+	 * @param days how many days of Premium the payment bought
 	 * @return {@code true} if the payment is new
 	 */
-	boolean savePayment(String chargeId, long userId, int amount, Instant paidAt);
+	boolean savePayment(String chargeId, long userId, int amount, int days, Instant paidAt);
 
 	/**
 	 * Marks a payment as refunded.
 	 *
-	 * @return {@code true} if the payment existed and was not refunded already
+	 * @return the days of Premium the payment bought, or 0 if it doesn't exist or was refunded already
 	 */
-	boolean refundPayment(String chargeId);
+	int refundPayment(String chargeId);
 
 	Map<String, String> settings();
 
@@ -93,7 +94,7 @@ public interface Store {
 
 	record PremiumInfo(long userId, @Nullable String username, @Nullable Instant until, String source) {}
 
-	record PaymentInfo(String chargeId, long userId, @Nullable String username, int amount, Instant paidAt, boolean refunded) {}
+	record PaymentInfo(String chargeId, long userId, @Nullable String username, int amount, int days, Instant paidAt, boolean refunded) {}
 
 	record Stats(
 			int users, int newToday, int newWeek, int activeToday, int activeWeek,

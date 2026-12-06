@@ -7,3 +7,8 @@ buildNumber.properties
 .idea/
 src/main/resources/*.png
 .gradle/
+
+# Local secrets (Neon connection strings)
+.env
+.env.*
+.neon
